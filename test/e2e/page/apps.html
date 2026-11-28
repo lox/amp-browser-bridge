@@ -1,0 +1,32 @@
+<!doctype html><title>Apps</title>
+<style>.tile{display:inline-block;width:120px;padding:8px;cursor:pointer;text-align:center}.tile i{display:block;width:48px;height:48px;margin:auto;background:#f90}</style>
+<h1>Apps</h1>
+<p id="out">Nothing yet</p>
+<!-- Tiles drawn as plain divs, with one listener on their container and a pointer cursor on each. -->
+<div id="tiles"><div class="tile" data-app="Shared Folder"><i></i><span>Shared Folder</span></div><div class="tile" data-app="Network"><i></i><span>Network</span></div></div>
+<script>document.getElementById('tiles').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) document.getElementById('out').textContent = 'Opened ' + t.dataset.app })</script>
+<!-- A div with its own handler and no pointer cursor. -->
+<div onclick="document.getElementById('out').textContent = 'Logs opened'">Open logs</div>
+<!-- An icon with no text, like a window's close button. -->
+<div class="win-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
+<!-- Hidden, so not clickable, though it keeps its handler. -->
+<div style="display:none" onclick="document.getElementById('out').textContent = 'Secret'">Secret action</div>
+<!-- A container that listens for its button's clicks: the button gets the ref. -->
+<div onclick="document.getElementById('out').textContent += ' (bubbled)'"><button onclick="document.getElementById('out').textContent = 'Saved'">Save</button></div>
+<p>Plain text that does nothing.</p>
+<!-- A closed menu and an aria-hidden one: laid out, but nothing a person can see or reach. -->
+<div style="visibility:hidden"><button class="menu-item" style="cursor:pointer">Closed menu item</button></div>
+<div aria-hidden="true"><button class="menu-item" style="cursor:pointer">Hidden menu item</button></div>
+<!-- A region in the Tab order that holds a control of its own: the control gets the ref. -->
+<div tabindex="0">Region text <button>Inner button</button></div>
+<!-- A drag handle listens for the mouse, but a click on it does nothing. -->
+<div style="cursor:col-resize;width:6px;height:20px;background:#ccc" class="splitter" onmousedown="void 0"></div>
+<!-- Put in the Tab order with no role, like a grid cell; and a heading only a script focuses. -->
+<div tabindex="0">Focusable cell</div>
+<h2 id="anchor" tabindex="-1">Section heading</h2>
+<!-- A grid whose header and body each listen for clicks on their own children. -->
+<div id="head" onclick="document.getElementById('out').textContent = 'Sorted by ' + event.target.closest('td').textContent"><table><tr><td>Name</td><td>Size</td></tr></table></div>
+<div id="body" onclick="document.getElementById('out').textContent = 'Selected ' + event.target.closest('tr').cells[0].textContent"><table><tr><td>alpha</td><td>1 GB</td></tr><tr><td>beta</td><td>2 GB</td></tr></table></div>
+<!-- A window that only listens for mousedown, to come to the front: its info table does nothing. -->
+<div onmousedown="void 0"><table><tr><td>Server name</td><td>nas</td></tr><tr><td>Uptime</td><td>6 days</td></tr></table></div>
+<a href="#top">A link</a>

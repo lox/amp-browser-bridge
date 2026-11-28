@@ -1,0 +1,50 @@
+// Many apps draw controls as plain divs with a click handler or a pointer cursor and no role. A
+// snapshot must give those a ref, named by their text, without turning every container into one.
+import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
+
+const A = 'T-00000000-0000-0000-0000-00000000000a'
+const { send: sw } = await wakeWorker()
+await pair()
+check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+const page = cdp((await pageTarget()).webSocketDebuggerUrl)
+await page('Page.navigate', { url: `${PAGE}/apps.html` })
+await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')
+const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/apps.html'}).then(t => t[0].id)`)
+await showTab(`${PAGE}/apps.html`)
+await message({ action: 'lend', tabId })
+await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+const out = () => evaluate(page, `document.getElementById('out').textContent`)
+
+const snap = (await call(A, 'snapshot')).result
+const o: string = snap.outline
+const clickables = o.split('\n').filter((l) => / clickable/.test(l)).map((l) => l.trim())
+check('tiles under a pointer cursor get refs named by their text', refOf(o, /clickable "Shared Folder"$/) && refOf(o, /clickable "Network"$/), o)
+check('a div with its own click handler gets a ref', refOf(o, /clickable "Open logs"$/), o)
+check('an icon with no text gets a ref with its class as a hint', refOf(o, /clickable \(class "win-close"\)$/), o)
+check('a grid header that listens for its cells gives each cell a ref', refOf(o, /clickable "Name"$/) && refOf(o, /clickable "Size"$/), o)
+check('a grid body that listens for its rows gives each row a ref', refOf(o, /clickable "alpha 1 GB"$/) && refOf(o, /clickable "beta 2 GB"$/), o)
+check('an element in the Tab order gets a ref, one only a script can focus does not', refOf(o, /clickable "Focusable cell"$/) && /^\s*heading "Section heading"$/m.test(o), o)
+check('nothing else: no hidden or aria-hidden element, region holding a control, drag handle, mousedown-only table, container, plain text or link twice', clickables.length === 9 && /\[e\d+\] button "Save"/.test(o) && /\[e\d+\] link "A link"/.test(o) && !o.includes('Secret') && !/\[e\d+\][^\n]*(Closed menu item|Hidden menu item|Region text|menu-item)/.test(o) && /\[e\d+\] button "Inner button"/.test(o) && !/\[e\d+\][^\n]*(Server name|Uptime)/.test(o), clickables)
+
+const tile = refOf(o, /clickable "Network"$/)
+const d = (await call(A, 'describe', { ref: tile })).result
+check('approval names it by its text', d?.role === 'clickable' && d.name === 'Network', d)
+const c1 = await call(A, 'click', { ref: tile })
+check('clicking a tile reaches the container listener', c1.result && (await out()) === 'Opened Network', { c1, out: await out() })
+await call(A, 'click', { ref: refOf(o, /clickable "Open logs"$/) })
+check('clicking a div with its own handler', (await out()) === 'Logs opened', await out())
+await call(A, 'click', { ref: refOf(o, /clickable \(class "win-close"\)$/) })
+check('clicking an icon with no text', (await out()) === 'Closed', await out())
+await call(A, 'click', { ref: refOf(o, /clickable "Size"$/) })
+check('clicking a header cell', (await out()) === 'Sorted by Size', await out())
+await call(A, 'click', { ref: refOf(o, /clickable "beta 2 GB"$/) })
+check('clicking a row', (await out()) === 'Selected beta', await out())
+{
+  // A page that renames a clickable div after the snapshot can't get a click approved by its old name.
+  const s2 = (await call(A, 'snapshot')).result
+  const ref = refOf(s2, /clickable "Shared Folder"$/)
+  await evaluate(page, `document.querySelector('[data-app="Shared Folder"] span').textContent = 'Delete everything'`)
+  const renamed = await call(A, 'click', { ref })
+  check('a clickable renamed after the snapshot is refused', /changed since the snapshot/.test(renamed.error ?? '') && !/Shared Folder|Delete/.test(await out()), { renamed, out: await out() })
+}
+done()
