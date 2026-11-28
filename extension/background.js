@@ -975,7 +975,10 @@ async function uncovered(target, backendNodeId, ref) {
       // The frame's own pixels map onto its <iframe>'s content box, which CSS may have scaled.
       // Scale along with it; a rotated or skewed one has no simple mapping, so refuse it.
       const q = (await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner})).model.content;
-      if (Math.abs(q[1] - q[3]) > 0.5 || Math.abs(q[0] - q[6]) > 0.5) return false;
+      // Corners clockwise from top left: each edge must stay level or upright (a perspective transform
+      // can keep two edges straight and still make a trapezoid).
+      const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
+      if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) return false;
       const [w, h] = await isolated(parent, owner, function () {
         const style = getComputedStyle(this);
         return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),

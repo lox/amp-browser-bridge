@@ -72,6 +72,10 @@ await evaluate(page, `document.getElementById('cross').style.transform = 'rotate
 o = (await call(A, 'snapshot')).result.outline
 const rotated = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
 check('a click in a rotated cross-site frame is refused', /covers/.test(rotated.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', rotated)
+await evaluate(page, `document.getElementById('cross').style.transform = 'perspective(400px) rotateY(40deg)'`)
+o = (await call(A, 'snapshot')).result.outline
+const tilted = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
+check('a click in a perspective-tilted cross-site frame is refused', /covers/.test(tilted.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', tilted)
 await evaluate(page, `document.getElementById('cross').style.transform = ''`)
 
 // A srcdoc frame is approved as this page's site; a sandboxed one has no site to approve.
