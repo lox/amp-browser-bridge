@@ -33,7 +33,7 @@ You'll need Chrome 116+ on any desktop OS.
 
    New threads in orbs and on all of your runners pick it up from your personal plugins repo.
 
-2. **Load the extension.** Chrome Web Store review is still pending, so load it unpacked for now. Download and unzip `amp-browser-bridge-<version>.zip` from the [latest release](https://github.com/lox/amp-browser-bridge/releases/latest). Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, select the unzipped folder, and pin the extension to Chrome's toolbar.
+2. **Load the extension.** The [Chrome Web Store listing](https://chromewebstore.google.com/detail/hgigeejknnccieodeahgkjbnjibenpib) still serves 0.3.0, which predates the reflector and doesn't work with this plugin, so load 0.4.0 unpacked until the store catches up. Download and unzip `amp-browser-bridge-<version>.zip` from the [latest release](https://github.com/lox/amp-browser-bridge/releases/latest). Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, select the unzipped folder, and pin the extension to Chrome's toolbar.
 
    Installing opens the setup checklist (or click **Setup and status** in the popup).
 
@@ -73,6 +73,7 @@ Check **Setup and status** in the popup first. Each failing check explains how t
 
 - **`browser_status` says Chrome isn't connected:** open Chrome (the extension reconnects on its own within seconds) and check that **Connected to reflector** is green on **Setup and status**.
 - **Chrome rejected the request / rotated key:** if you clicked **Rotate key** in Chrome (or reinstalled the extension), click **Copy setup key** and update your `BROWSER_BRIDGE_KEY` secret (plus `amp orb restart-processes` in already-running orbs).
+- **Upgraded from 0.3.x:** 0.4.0 replaced the local bridge with the reflector. Update the `browser-bridge` plugin in your personal plugins, then click **Copy setup key** and save it as `BROWSER_BRIDGE_KEY`; `BROWSER_BRIDGE_URL` and `BROWSER_BRIDGE_TOKEN` are no longer used and can be deleted.
 - **Two Chrome browsers sharing one key:** connecting a second browser closes the first with *"Connected in another browser"*. Click **Reconnect** in the browser you want active, or **Rotate key** to give it its own key.
 
 ## Tools
@@ -127,7 +128,7 @@ bun run e2e     # e2e suite in headed Chrome against a local reflector
 
 `bun run e2e` runs `test/e2e/*.e2e.ts` against a fresh local reflector (`relay/server.ts` on `127.0.0.1:19989`) and headed Chrome for Testing (via Xvfb on headless Linux) using ports `8765`, `9333`, and `19989`. Branded Chrome ignores `--load-extension`; set `CHROME_BIN` to override agent-browser's Chrome for Testing binary. Pass a script name to run one test (e.g. `bun run e2e popup`), or set `E2E_SHOTS=<dir>` to save screenshots. Checks marked `KNOWN` track known bugs without failing the run. Buildkite runs both suites via [`.buildkite/pipeline.yml`](.buildkite/pipeline.yml).
 
-`test/fixtures/challenges/` stores scrubbed probes from real bot challenges, block pages, and normal pages for `test/challenge.test.ts`. After editing `extension/`, click **Reload** in `chrome://extensions`.
+`test/fixtures/challenges/` stores scrubbed probes from real bot challenges, block pages, and normal pages for `test/challenge.test.ts`. After editing `extension/`, click **Reload** in `chrome://extensions`. `docs/art/art.ts` draws the README banner and `docs/tweet-card.png`.
 
 ## Release
 

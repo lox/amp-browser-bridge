@@ -1,4 +1,4 @@
-// Draws the README banner, the how-it-works diagram and the tweet card as SVG, in the
+// Draws the README banner and the tweet card as SVG, in the
 // extension's colours. Needs the Inter and JetBrains Mono fonts installed.
 // bun docs/art/art.ts /tmp/art && bash docs/art/render.sh /tmp/art, then copy the PNGs to docs/.
 import {mkdirSync, writeFileSync} from "node:fs";
@@ -151,63 +151,11 @@ function banner(t: T) {
   `);
 }
 
-// ---------- How it works: 1000x480 ----------
-function how(t: T) {
-  const W = 1000, H = 500;
-  const arrow = (d: string, c: string, dash = "") => `<path d="${d}" fill="none" stroke="${c}" stroke-width="2.2" ${dash ? `stroke-dasharray="${dash}"` : ""} marker-end="url(#ah-${c.slice(1)})"/>`;
-  const marker = (c: string) => `<marker id="ah-${c.slice(1)}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="${c}"/></marker>`;
-  const step = (x: number, y: number, n: string, title: string, lines: string[], c = t.ink) => `
-    <circle cx="${x + 11}" cy="${y - 5}" r="11" fill="${c === t.ink ? (t.dark ? "#334155" : "#111827") : c}"/>
-    ${text(x + 11, y - 0.5, n, `${SANS} font-size="12" font-weight="700" fill="#fff" text-anchor="middle"`)}
-    ${text(x + 30, y, title, `${SANS} font-size="14" font-weight="700" fill="${t.ink}"`)}
-    ${lines.map((l, i) => text(x + 30, y + 21 + i * 19, l, `${SANS} font-size="13" fill="${t.muted}"`)).join("")}`;
-  return svg(W, H, t, `
-  <defs>${marker(t.ink)}${marker(t.orange)}${marker(t.muted)}</defs>
-  ${text(40, 44, "HOW IT WORKS", `${MONO} font-size="12" letter-spacing="2" fill="${t.muted}"`)}
-  <!-- cloud zone -->
-  <rect x="30" y="64" width="286" height="282" rx="16" fill="${t.zone}" stroke="${t.line2}" stroke-dasharray="5 5"/>
-  ${cloud(46, 76, 0.62, t.muted)}
-  ${text(80, 89, "In the cloud", `${SANS} font-size="13" font-weight="600" fill="${t.muted}"`)}
-  ${thread(48, 112, 250, t)}
-  <!-- portal -->
-  <g>
-    <rect x="356" y="168" width="136" height="64" rx="12" fill="${t.card}" stroke="${t.line2}" filter="url(#sh)"/>
-    ${lock(372, 180, t.ink)}
-    ${text(392, 196, "Amp portal", `${SANS} font-size="13.5" font-weight="700" fill="${t.ink}"`)}
-    ${text(372, 218, "Amp sign-in", `${SANS} font-size="12" fill="${t.muted}"`)}
-  </g>
-  ${arrow("M 298 200 H 352", t.ink)}
-  ${text(325, 190, "https", `${MONO} font-size="11" fill="${t.muted}" text-anchor="middle"`)}
-  <!-- mac zone -->
-  <rect x="532" y="64" width="438" height="282" rx="16" fill="${t.zone}" stroke="${t.line2}" stroke-dasharray="5 5"/>
-  <path transform="translate(548 76)" d="M2 3 H20 V15 H2 Z M-1 17 H23" fill="none" stroke="${t.muted}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-  ${text(578, 89, "On your Mac", `${SANS} font-size="13" font-weight="600" fill="${t.muted}"`)}
-  ${arrow("M 492 200 H 548", t.ink)}
-  <g>
-    <rect x="552" y="160" width="128" height="80" rx="12" fill="${t.card}" stroke="${t.line2}" filter="url(#sh)"/>
-    ${text(566, 184, "Bridge", `${SANS} font-size="13.5" font-weight="700" fill="${t.ink}"`)}
-    ${text(566, 204, "Amp plugin", `${SANS} font-size="12" fill="${t.muted}"`)}
-    ${text(566, 226, "127.0.0.1:19989", `${MONO} font-size="11" fill="${t.ink}"`)}
-  </g>
-  ${arrow("M 680 200 H 702", t.ink)}
-  ${browser(706, 106, 252, 226, t, {url: "billing.acme.com", tab: "Acme Billing", handoff: false})}
-  ${handoffCard(748, 238, 196, t, 0.92)}
-  ${text(691, 190, "ws", `${MONO} font-size="11" fill="${t.muted}" text-anchor="middle"`)}
-  <!-- steps -->
-  <line x1="30" y1="372" x2="970" y2="372" stroke="${t.line2}"/>
-  ${step(30, 404, "1", "A thread calls a tool", ["browser_snapshot, browser_click…", "from an orb or your Mac"])}
-  ${step(270, 404, "2", "Two checks let it in", ["your Amp sign-in at the portal,", "a signed request at the bridge"])}
-  ${step(510, 404, "3", "The extension acts", ["on a tab you lent or Amp opened;", "clicks and typing need your OK"])}
-  ${step(750, 404, "4", "Logins come back to you", ["the agent can't see the tab", "while it waits for you"], t.orange)}
-  `);
-}
-
 // The path a tool call takes, as a row of pills.
 function flow(cx: number, y: number, t: T) {
   const items = [
     {label: "thread in an orb", w: 178, icon: (x: number) => cloud(x + 14, y - 10, 0.55, t.muted)},
-    {label: "Amp portal", w: 130, icon: (x: number) => lock(x + 18, y - 9, t.ink)},
-    {label: "bridge on 127.0.0.1", w: 166, icon: (x: number) => ""},
+    {label: "encrypted reflector", w: 206, icon: (x: number) => lock(x + 18, y - 9, t.ink)},
     {label: "your Chrome tab", w: 168, icon: (x: number) => `<rect x="${x + 16}" y="${y - 7}" width="20" height="14" rx="7" fill="${t.green}"/>`},
   ];
   const gap = 24, total = items.reduce((a, i) => a + i.w, 0) + gap * (items.length - 1);
@@ -251,6 +199,5 @@ const out = process.argv[2] ?? ".";
 mkdirSync(out, {recursive: true});
 for (const [name, t] of [["light", light], ["dark", dark]] as const) {
   writeFileSync(`${out}/banner-${name}.svg`, banner(t as T));
-  writeFileSync(`${out}/how-${name}.svg`, how(t as T));
 }
 writeFileSync(`${out}/tweet-card.svg`, tweet(dark as T));
