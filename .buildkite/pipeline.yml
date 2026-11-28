@@ -1,5 +1,5 @@
-# Runs `bun run check` and the end-to-end tests (test/e2e) in a headed Chromium under Xvfb; the
-# portal script skips itself outside an Amp orb. node:24 rather than oven/bun, because oven/bun's
+# Runs `bun run check` and the end-to-end tests (test/e2e) in a headed Chromium under Xvfb, each
+# against its own local reflector. node:24 rather than oven/bun, because oven/bun's
 # `node` is Bun, and `node --check` would then run extension/background.js instead of only parsing it.
 agents:
   queue: default

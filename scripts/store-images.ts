@@ -1,13 +1,13 @@
 // Renders the Chrome Web Store images into docs/store/: four 1280x800 screenshots and the 440x280
-// small promo tile. Everything shown is real extension UI, driven through a real bridge, on
-// fictional pages at https://app.example.com that this script serves itself. No real accounts,
-// threads or portals appear.
+// small promo tile. Everything shown is real extension UI, driven through a local reflector, on
+// fictional pages at https://app.example.com that this script serves itself. No real accounts or
+// threads appear.
 //
 //   CHROME=/path/to/chrome bun scripts/store-images.ts
 //
 // CHROME must be Chromium or Chrome for Testing: branded Chrome ignores --load-extension. The
-// bridge port (19989) must be free, so quit Amp first. Pages use the system UI font; the committed
-// images were rendered with Inter.
+// local reflector's port (19989) must be free. Frames use Inter (fonts-inter) and the extension's
+// own pages the system UI font.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -147,7 +147,8 @@ await Bun.sleep(300)
 frames.push(['screenshot-2-handoff.png', frame({
   title: 'Logins and 2FA stay with you',
   sub: 'Amp hands the tab back, sees nothing while you type, and waits for Continue.',
-  url: 'app.example.com/login', tab: 'Sign in · Acme', badge: 'WAIT', page: await demo.shot(), popup: await popupShot('Amp is waiting for you'),
+  // No popup here: it would cover the handoff card, which the WAIT badge already points to.
+  url: 'app.example.com/login', tab: 'Sign in · Acme', badge: 'WAIT', page: await demo.shot(),
 })])
 await post(`/handoff/${handoff.result.handoff_id}/cancel`)
 await visit('/issues')
