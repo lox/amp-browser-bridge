@@ -593,27 +593,30 @@ async function clickables(target) {
     for (let a = 0; a < attrs.length; a += 2) if (strings[attrs[a]] === "class") hint = (strings[attrs[a + 1]] ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
     hints.set(nodes.backendNodeId[i], hint);
   }
-  // textContent, from the snapshot: the text nodes inside, not shadow roots or pseudo-elements.
+  // The text nodes inside, each element's apart, not shadow roots or pseudo-elements: what
+  // clickableIdentity reads in the page.
   const kids = new Map();
   nodes.parentIndex.forEach((p, i) => { if (p >= 0) kids.has(p) ? kids.get(p).push(i) : kids.set(p, [i]); });
   const pseudo = new Set(nodes.pseudoType?.index || []);
   const textOf = (i) => nodes.nodeType[i] === 3 ? (strings[nodes.nodeValue[i]] ?? "") :
-    (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3 || (nodes.nodeType[k] === 1 && !pseudo.has(k))).map(textOf).join("");
+    (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3 || (nodes.nodeType[k] === 1 && !pseudo.has(k))).map(textOf).join(" ");
   const index = new Map(nodes.backendNodeId.map((b, i) => [b, i]));
   const identity = (backendNodeId) => {
     const i = index.get(backendNodeId);
-    if (i === undefined) return "";
+    if (i === undefined) return {text: "", key: ""};
     const attrs = nodes.attributes[i] || [];
     let cls = "";
     for (let a = 0; a < attrs.length; a += 2) if (strings[attrs[a]] === "class") cls = strings[attrs[a + 1]] ?? "";
-    return JSON.stringify([textOf(i).replace(/\s+/g, " ").trim().slice(0, 500), cls.trim().replace(/\s+/g, " ")]);
+    const text = textOf(i).replace(/\s+/g, " ").trim().slice(0, 500);
+    return {text, key: JSON.stringify([text, cls.trim().replace(/\s+/g, " ")])};
   };
   return {hints, tabbable, identity};
 }
 
 /** What a clickable ref's label comes from, its text and class, read in the page. */
 function clickableIdentity() {
-  return JSON.stringify([(this.textContent || "").replace(/\s+/g, " ").trim().slice(0, 500), (this.getAttribute("class") || "").trim().replace(/\s+/g, " ")]);
+  const textOf = (n) => n.nodeType === 3 ? n.data : n.nodeType === 1 ? [...n.childNodes].map(textOf).join(" ") : "";
+  return JSON.stringify([textOf(this).replace(/\s+/g, " ").trim().slice(0, 500), (this.getAttribute("class") || "").trim().replace(/\s+/g, " ")]);
 }
 
 const ROWS = new Set(["row", "LayoutTableRow", "listitem"]);
@@ -709,9 +712,13 @@ async function snapshot(target, lend, tab) {
     }
     if (node.clickable) {
       // Shown, and named in approval prompts, by its text: it has no role or name of its own.
-      const {text: label, hint} = node.clickable;
+      // An accessible name is checked again before acting; otherwise the text comes from the same
+      // DOM read as the identity checked then, so what the user approves is what gets clicked.
+      const {hint} = node.clickable;
+      const dom = identity(node.backendDOMNodeId);
+      const label = (name || dom.text).slice(0, 200);
       refs[`e${count}`].label = label || (hint ? `.${hint}` : "");
-      refs[`e${count}`].identity = identity(node.backendDOMNodeId);
+      refs[`e${count}`].identity = dom.key;
       line += `clickable${label ? ` ${JSON.stringify(label.slice(0, 200))}` : hint ? ` (class ${JSON.stringify(hint)})` : ""}`;
     } else {
       name = name.slice(0, 200);
