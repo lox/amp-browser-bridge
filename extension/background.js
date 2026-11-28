@@ -599,7 +599,14 @@ async function frameDocument(target) {
   const find = (tree) => tree.frame.id === (target.frameId ?? frameTree.frame.id) ? tree.frame : (tree.childFrames || []).map(find).find(Boolean);
   const frame = find(frameTree);
   if (!frame) throw new Error("frame gone");
-  return {url: frame.url, loader: frame.loaderId};
+  // Only its origin, the site an action there is approved for: a frame's address often carries
+  // tokens in its query or fragment. about:blank and srcdoc frames take the origin of the page
+  // that made them; a sandboxed or data: frame has none, so no site approval can cover it.
+  // Read from inside it: Chrome's frame tree reports "://" for every srcdoc frame, sandboxed or not.
+  const {result} = await cdp(target, "Runtime.evaluate", {contextId: await world(target), expression: "self.origin", returnByValue: true});
+  const origin = originOf(String(result.value ?? ""));
+  const opaque = !/^https?:\/\//.test(origin);
+  return {url: opaque ? "" : origin, opaque, loader: frame.loaderId};
 }
 
 /** An isolated world in a target's frame, where the page's own overrides (of focus, contains, ...) don't apply. */
@@ -860,7 +867,7 @@ async function outline(target, base, frames, nesting = 0) {
     if (inner.length) {
       // Its address, as an action inside it is approved for that site.
       const parent = out.at(-1);
-      parent.text += ` ${JSON.stringify(inner.url)}`;
+      parent.text += inner.url ? ` ${JSON.stringify(inner.url)}` : " (no origin)";
       out.push(...inner);
     }
   }
@@ -881,6 +888,9 @@ async function resolveRef(target, lend, ref) {
   const at = entry.frame ? {tabId: target.tabId, sessionId: entry.frame.sessionId, frameId: entry.frame.frameId, cross: entry.frame.cross} : target;
   if (entry.frame && (await frameDocument(at).catch(() => null))?.loader !== entry.frame.loader) {
     throw new Error(`The frame holding ${ref} changed since the snapshot. Take a new snapshot.`);
+  }
+  if (entry.frame?.opaque) {
+    throw new Error(`${ref} is in a sandboxed or data: frame, which has no site for the user to approve. Ask the user to do this step.`);
   }
   const {nodes} = await cdp(at, "Accessibility.getPartialAXTree", {backendNodeId: entry.backendNodeId, fetchRelatives: false});
   const node = nodes?.find((n) => n.backendDOMNodeId === entry.backendNodeId);
@@ -962,9 +972,18 @@ async function uncovered(target, backendNodeId, ref) {
   const outward = async (frame, x, y) => {
     for (; frame.cross; frame = frame.cross.parent) {
       const {owner, parent} = frame.cross;
-      const {model} = await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner});
-      x += model.content[0];
-      y += model.content[1];
+      // The frame's own pixels map onto its <iframe>'s content box, which CSS may have scaled.
+      // Scale along with it; a rotated or skewed one has no simple mapping, so refuse it.
+      const q = (await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner})).model.content;
+      if (Math.abs(q[1] - q[3]) > 0.5 || Math.abs(q[0] - q[6]) > 0.5) return false;
+      const [w, h] = await isolated(parent, owner, function () {
+        const style = getComputedStyle(this);
+        return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+          this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)];
+      });
+      if (!(w > 0 && h > 0)) return false;
+      x = q[0] + x * (q[2] - q[0]) / w;
+      y = q[1] + y * (q[7] - q[1]) / h;
       const {cssVisualViewport: view} = await cdp(parent, "Page.getLayoutMetrics");
       const hit = await cdp(parent, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false});
       if (hit.backendNodeId !== owner) return false;

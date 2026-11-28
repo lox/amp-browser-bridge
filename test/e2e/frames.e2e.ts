@@ -3,7 +3,7 @@
 import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
-const CROSS = 'http://localhost:8765/frame-inner.html'
+const CROSS = 'http://localhost:8765'
 let { send: sw } = await wakeWorker()
 await pair()
 check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
@@ -18,18 +18,19 @@ await message({ action: 'permissions', allowActions: true, anyOrigin: false })
 // The test reads each frame's state through the page's own CDP session: same-site frames by
 // contentDocument, the cross-site one through its own target.
 const same = (expr: string) => evaluate(page, `(() => { const d = document.getElementById('same').contentDocument; return ${expr} })()`)
-const crossTarget = async () => cdp((await (await fetch('http://127.0.0.1:9333/json')).json()).find((t: any) => t.url === CROSS).webSocketDebuggerUrl)
+const crossTarget = async () => cdp((await (await fetch('http://127.0.0.1:9333/json')).json()).find((t: any) => t.url.startsWith(`${CROSS}/frame-inner.html`)).webSocketDebuggerUrl)
 let crossPage = await crossTarget()
 const cross = (expr: string) => evaluate(crossPage, `(() => { const d = document; return ${expr} })()`)
 
 // The snapshot puts each frame's outline under its <iframe>, with its address.
 let o: string = (await call(A, 'snapshot')).result.outline
 const block = (url: string) => o.slice(o.indexOf(`Iframe "${url}"`)).split("\n").slice(0, 30).join('\n')
-check('same-site frame is read under its iframe', /Iframe "http:\/\/127\.0\.0\.1:8765\/frame-inner\.html"\n\s+RootWebArea "Inner"/.test(o) && /\[e\d+\] button "Inner button"/.test(block(`${PAGE}/frame-inner.html`)), o)
+check('same-site frame is read under its iframe, shown by its origin', /Iframe "http:\/\/127\.0\.0\.1:8765"\n\s+RootWebArea "Inner"/.test(o) && /\[e\d+\] button "Inner button"/.test(block(PAGE)), o)
+check('a frame address never shows its query or fragment', !/s3cret|frag|frame-inner/.test(o), o)
 check('cross-site frame is read under its iframe', /\[e\d+\] button "Inner button"/.test(block(CROSS)) && /\[e\d+\] clickable "Inner tile"/.test(block(CROSS)), o)
 const refIn = (url: string, pattern: RegExp) => refOf(block(url), pattern)
 
-for (const [label, url, read] of [['same-site', `${PAGE}/frame-inner.html`, same], ['cross-site', CROSS, cross]] as const) {
+for (const [label, url, read] of [['same-site', PAGE, same], ['cross-site', CROSS, cross]] as const) {
   o = (await call(A, 'snapshot')).result.outline
   const d = (await call(A, 'describe', { ref: refIn(url, /button "Inner button"/) })).result
   check(`${label}: approval names the frame's address`, d?.url === url && d.name === 'Inner button', d)
@@ -53,11 +54,32 @@ check('wait_for sees text inside a cross-site frame', w.result?.matched, w)
 // An overlay on the page around a frame covers the frame's elements too.
 o = (await call(A, 'snapshot')).result.outline
 await evaluate(page, `document.getElementById('overlay').style.display = 'block'`)
-for (const url of [`${PAGE}/frame-inner.html`, CROSS]) {
+for (const url of [PAGE, CROSS]) {
   const r = await call(A, 'click', { ref: refIn(url, /button "Inner button"/) })
   check(`an overlay over the ${url.includes('localhost') ? 'cross' : 'same'}-site frame is refused`, /covers/.test(r.error ?? '') && (await evaluate(page, 'document.title')) === 'Frames', r)
 }
 await evaluate(page, `document.getElementById('overlay').style.display = 'none'`)
+
+// A cross-site frame scaled by CSS still gets the click where the approved element is; a rotated
+// one, which has no simple mapping, is refused.
+await evaluate(page, `document.getElementById('cross').style.transform = 'scale(0.6)'`)
+await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
+o = (await call(A, 'snapshot')).result.outline
+const scaled = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
+check('a click lands in a scaled cross-site frame', scaled.result && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', scaled)
+await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
+await evaluate(page, `document.getElementById('cross').style.transform = 'rotate(20deg)'`)
+o = (await call(A, 'snapshot')).result.outline
+const rotated = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
+check('a click in a rotated cross-site frame is refused', /covers/.test(rotated.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', rotated)
+await evaluate(page, `document.getElementById('cross').style.transform = ''`)
+
+// A srcdoc frame is approved as this page's site; a sandboxed one has no site to approve.
+o = (await call(A, 'snapshot')).result.outline
+const sd = (await call(A, 'describe', { ref: refOf(o, /button "Srcdoc button"/) })).result
+check('a srcdoc frame is approved as the page around it', sd?.url === PAGE, { sd, srcdoc: o.slice(o.indexOf('Srcdoc') - 300, o.indexOf('Srcdoc') + 300) })
+const sb = await call(A, 'describe', { ref: refOf(o, /button "Sandboxed button"/) })
+check('a sandboxed frame is read but no action is offered in it', /\(no origin\)/.test(o) && /sandboxed/.test(sb.error ?? ''), { sb, o })
 
 // A frame that loads another document makes its refs stale, even though the page didn't change.
 o = (await call(A, 'snapshot')).result.outline
