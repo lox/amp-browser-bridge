@@ -551,7 +551,7 @@ function walkTree(nodes, visit) {
     if (stopped) return;
     const role = node.role?.value || "";
     const name = (node.name?.value || "").replace(/\s+/g, " ").trim();
-    const shown = !node.ignored && !SKIP.has(role) && !(role === "StaticText" && !name);
+    const shown = node.clickable || (!node.ignored && !SKIP.has(role) && !(role === "StaticText" && !name));
     if (shown && visit(node, role, name, depth) === false) {
       stopped = true;
       return;
@@ -566,9 +566,138 @@ function walkTree(nodes, visit) {
   if (root) walk(root, 0);
 }
 
+/**
+ * Elements a person can click that have no role saying so: divs and spans with their own click
+ * handler, or under a pointer cursor (only the outermost, as children inherit it). Returns their
+ * backend node IDs, each with its class as a hint for one that has no text, those of elements
+ * Tab reaches through a tabindex of 0 or more, and `identity`, which describes an element as
+ * `clickableIdentity` does in the page.
+ */
+async function clickables(target) {
+  const {documents, strings} = await cdp(target, "DOMSnapshot.captureSnapshot", {computedStyles: ["cursor"]});
+  const {nodes, layout} = documents[0];
+  const cursor = new Map(layout.nodeIndex.map((n, i) => [n, strings[layout.styles[i][0]]]));
+  // Only what's laid out: a hidden element keeps its handler but can't be clicked.
+  // Drag handles (splitters, resizers) listen for the mouse too, but a click on one does nothing.
+  const found = new Set((nodes.isClickable?.index || []).filter((i) => cursor.has(i) && !/resize|move|grab/.test(cursor.get(i))));
+  for (const [i, c] of cursor) if (c === "pointer" && cursor.get(nodes.parentIndex[i]) !== "pointer") found.add(i);
+  const hints = new Map(), tabbable = new Set();
+  nodes.attributes.forEach((attrs, i) => {
+    for (let a = 0; a < attrs.length; a += 2) if (strings[attrs[a]] === "tabindex" && Number(strings[attrs[a + 1]]) >= 0) tabbable.add(nodes.backendNodeId[i]);
+  });
+  for (const i of found) {
+    // A label's click goes to its control, which has a ref of its own.
+    if (strings[nodes.nodeName[i]] === "LABEL") continue;
+    const attrs = nodes.attributes[i] || [];
+    let hint = "";
+    for (let a = 0; a < attrs.length; a += 2) if (strings[attrs[a]] === "class") hint = (strings[attrs[a + 1]] ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+    hints.set(nodes.backendNodeId[i], hint);
+  }
+  // The text nodes inside, each element's apart, not shadow roots or pseudo-elements: what
+  // clickableIdentity reads in the page.
+  const kids = new Map();
+  nodes.parentIndex.forEach((p, i) => { if (p >= 0) kids.has(p) ? kids.get(p).push(i) : kids.set(p, [i]); });
+  const pseudo = new Set(nodes.pseudoType?.index || []);
+  const textOf = (i) => nodes.nodeType[i] === 3 ? (strings[nodes.nodeValue[i]] ?? "") :
+    (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3 || (nodes.nodeType[k] === 1 && !pseudo.has(k))).map(textOf).join(" ");
+  const index = new Map(nodes.backendNodeId.map((b, i) => [b, i]));
+  const identity = (backendNodeId) => {
+    const i = index.get(backendNodeId);
+    if (i === undefined) return {text: "", key: ""};
+    const attrs = nodes.attributes[i] || [];
+    let cls = "";
+    for (let a = 0; a < attrs.length; a += 2) if (strings[attrs[a]] === "class") cls = strings[attrs[a + 1]] ?? "";
+    const text = textOf(i).replace(/\s+/g, " ").trim().slice(0, 500);
+    return {text, key: JSON.stringify([text, cls.trim().replace(/\s+/g, " ")])};
+  };
+  return {hints, tabbable, identity};
+}
+
+/** What a clickable ref's label comes from, its text and class, read in the page. */
+function clickableIdentity() {
+  const textOf = (n) => n.nodeType === 3 ? n.data : n.nodeType === 1 ? [...n.childNodes].map(textOf).join(" ") : "";
+  return JSON.stringify([textOf(this).replace(/\s+/g, " ").trim().slice(0, 500), (this.getAttribute("class") || "").trim().replace(/\s+/g, " ")]);
+}
+
+const ROWS = new Set(["row", "LayoutTableRow", "listitem"]);
+// Why Chrome leaves out a node the user can't see or reach: a closed menu, aria-hidden, a page behind a modal.
+const HIDDEN = new Set(["notRendered", "notVisible", "ariaHiddenElement", "ariaHiddenSubtree", "inertElement", "inertSubtree", "activeModalDialog"]);
+const CELLS = new Set(["cell", "gridcell", "columnheader", "rowheader", "LayoutTableCell"]);
+
+/**
+ * Marks the accessibility nodes of clickable elements that a snapshot would otherwise show as plain
+ * text, with the text inside them as their label. One that holds a control, or another clickable
+ * element, is a container listening for its children's clicks; those children get the refs. So
+ * does a table or list that listens for its rows' clicks: each row gets a ref, or each cell when
+ * it has a single row, such as a header.
+ */
+async function markClickable(target, nodes, hints, interactive) {
+  const byID = new Map(nodes.map((n) => [n.nodeId, n]));
+  const children = (node) => (node.childIds || []).map((id) => byID.get(id)).filter(Boolean);
+  const mark = (node, text, hint) => {
+    const label = (node.name?.value || text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    // With no text and no class there is nothing to tell the agent what it does.
+    if (node.backendDOMNodeId && (label || hint)) node.clickable = {text: label, hint};
+  };
+  // The outermost nodes with one of `roles` under `node`.
+  const find = (node, roles, out = []) => {
+    for (const child of children(node)) roles.has(child.role?.value) ? out.push(child) : find(child, roles, out);
+    return out;
+  };
+  // A window or a page's root also listens for the mouse, to come to the front or for a framework,
+  // without its rows doing anything when clicked; only a click listener of its own says they do.
+  const listensForClicks = async (node) => {
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId: node.backendDOMNodeId});
+    const {listeners} = await cdp(target, "DOMDebugger.getEventListeners", {objectId: object.objectId});
+    return listeners.some((l) => l.type === "click");
+  };
+  // Returns whether `node` holds a control (`native`) or something marked clickable (`marked`).
+  const visit = async (node) => {
+    let text = node.role?.value === "StaticText" ? (node.name?.value || "") : "";
+    let native = false, marked = false;
+    for (const child of children(node)) {
+      const r = await visit(child);
+      text += (text && r.text ? " " : "") + r.text;
+      native ||= r.native;
+      marked ||= r.marked;
+    }
+    if (text.length > 400) text = text.slice(0, 400);
+    node.text = text;
+    const role = node.role?.value || "";
+    // Ignored nodes, such as a grid's hidden focus anchor, aren't controls a snapshot shows.
+    const self = !node.ignored && interactive(node, role);
+    const hidden = !!node.ignoredReasons?.some((r) => HIDDEN.has(r.name));
+    // In the Tab order but with no role, a snapshot would skip it: show it as clickable instead,
+    // unless it holds controls, like a page's main region that can take focus.
+    if (self && !native && SKIP.has(role)) mark(node, text, "");
+    if (!self && !native && !hidden && hints.has(node.backendDOMNodeId) && !["RootWebArea", "StaticText"].includes(role)) {
+      const rows = find(node, ROWS).filter((r) => r.text && !r.marked);
+      const cells = rows.length === 1 ? find(rows[0], CELLS).filter((c) => c.text) : [];
+      if ((rows.length > 1 || cells.length > 1) && await listensForClicks(node).catch(() => false)) {
+        for (const row of rows.length > 1 ? rows : cells) mark(row, row.text, "");
+        marked = true;
+      } else if (!marked && rows.length < 2) {
+        // A container of several rows that doesn't listen for clicks is a layout, not one control.
+        mark(node, text, hints.get(node.backendDOMNodeId));
+        marked = !!node.clickable;
+      }
+    }
+    node.marked = marked || !!node.clickable;
+    return {text, native: native || self, marked: node.marked};
+  };
+  const root = nodes.find((n) => !n.parentId);
+  if (root) await visit(root);
+}
+
 async function snapshot(target, lend, tab) {
   const doc = await documentID(target, lend);
   const {nodes} = await cdp(target, "Accessibility.getFullAXTree");
+  const {hints, tabbable, identity} = await clickables(target);
+  // A control by its role, or an element a page put in the Tab order, such as a grid's cells.
+  // Chrome reports focus as a property; an element only a script can focus (tabindex -1) isn't one.
+  const interactive = (node, role) => INTERACTIVE.has(role) ||
+    (tabbable.has(node.backendDOMNodeId) && !!node.properties?.some((p) => p.name === "focusable" && p.value?.value));
+  await markClickable(target, nodes, hints, interactive);
   const refs = {};
   let count = 0;
   const lines = [];
@@ -576,13 +705,25 @@ async function snapshot(target, lend, tab) {
   let truncated = false;
   walkTree(nodes, (node, role, name, depth) => {
     let line = "  ".repeat(depth);
-    if (node.backendDOMNodeId && (INTERACTIVE.has(role) || node.focusable)) {
+    if (node.backendDOMNodeId && (interactive(node, role) || node.clickable)) {
       const ref = `e${++count}`;
       refs[ref] = {backendNodeId: node.backendDOMNodeId, role, name: node.name?.value || ""};
       line += `[${ref}] `;
     }
-    name = name.slice(0, 200);
-    line += role === "StaticText" ? JSON.stringify(name) : `${role}${name ? ` ${JSON.stringify(name)}` : ""}`;
+    if (node.clickable) {
+      // Shown, and named in approval prompts, by its text: it has no role or name of its own.
+      // An accessible name is checked again before acting; otherwise the text comes from the same
+      // DOM read as the identity checked then, so what the user approves is what gets clicked.
+      const {hint} = node.clickable;
+      const dom = identity(node.backendDOMNodeId);
+      const label = (name || dom.text).slice(0, 200);
+      refs[`e${count}`].label = label || (hint ? `.${hint}` : "");
+      refs[`e${count}`].identity = dom.key;
+      line += `clickable${label ? ` ${JSON.stringify(label.slice(0, 200))}` : hint ? ` (class ${JSON.stringify(hint)})` : ""}`;
+    } else {
+      name = name.slice(0, 200);
+      line += role === "StaticText" ? JSON.stringify(name) : `${role}${name ? ` ${JSON.stringify(name)}` : ""}`;
+    }
     // Snapshots leave out what's typed in fields; the agent sees the field, not its contents.
     for (const p of node.properties || []) {
       // checked is a tristate string, so "false" is truthy: only "true" is checked.
@@ -612,6 +753,10 @@ async function resolveRef(target, lend, ref) {
   const {nodes} = await cdp(target, "Accessibility.getPartialAXTree", {backendNodeId: entry.backendNodeId, fetchRelatives: false});
   const node = nodes?.find((n) => n.backendDOMNodeId === entry.backendNodeId);
   if (!node || node.role?.value !== entry.role || (node.name?.value || "") !== entry.name) {
+    throw new Error(`${ref} changed since the snapshot. Take a new snapshot.`);
+  }
+  // A clickable element has no role or name to check: its label came from its text and class.
+  if (entry.identity !== undefined && await isolated(target, entry.backendNodeId, clickableIdentity) !== entry.identity) {
     throw new Error(`${ref} changed since the snapshot. Take a new snapshot.`);
   }
   return entry;
@@ -650,7 +795,7 @@ async function describe(target, lend, tab, ref) {
     return {url: frameTree.frame.url, doc: frameTree.frame.loaderId, focused: await focusedNode(target, frameTree)};
   }
   const entry = await resolveRef(target, lend, ref);
-  return {ref, role: entry.role, name: entry.name, url: tab.url, secret: await isolated(target, entry.backendNodeId, isSecret)};
+  return {ref, role: entry.label === undefined ? entry.role : "clickable", name: entry.label ?? entry.name, url: tab.url, secret: await isolated(target, entry.backendNodeId, isSecret)};
 }
 
 /**

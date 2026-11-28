@@ -68,7 +68,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const over = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Enable Recycle Bin"/) })
   check('a page overlay still covers that checkbox', /covers/.test(over.error ?? ''), over)
   await pg('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "none"' })
-  const dsm = await call(A, 'click', { ref: refOf(s5, /checkbox "Enable Recycle Bin"/) })
+  const dsm = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Enable Recycle Bin"/) })
   const s6 = (await call(A, 'snapshot')).result
   const shown = (await pg('Runtime.evaluate', { expression: 'document.getElementById("dsm-icon").classList.contains("on")', returnByValue: true })).result.value
   check('checkbox drawn over by its own picture (Synology DSM) is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
