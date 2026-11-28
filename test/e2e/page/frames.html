@@ -1,0 +1,9 @@
+<!doctype html><title>Frames</title>
+<h1>Frames</h1>
+<button>Top button</button>
+<!-- Same site, so the same process as this page. -->
+<iframe id="same" src="/frame-inner.html" style="width:400px;height:220px"></iframe>
+<!-- Another site, so a process of its own; below the fold, so acting in it scrolls first. -->
+<div style="height:1500px"></div>
+<iframe id="cross" src="http://localhost:8765/frame-inner.html" style="width:400px;height:220px"></iframe>
+<div id="overlay" style="position:fixed;inset:0;z-index:1;display:none" onclick="document.title = 'Overlay got it'"></div>

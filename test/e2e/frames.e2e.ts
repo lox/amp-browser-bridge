@@ -1,0 +1,77 @@
+// Pages embed forms, consent banners and widgets in iframes, from their own site or another (a
+// separate process). Snapshots must read inside them, and actions must land there and nowhere else.
+import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
+
+const A = 'T-00000000-0000-0000-0000-00000000000a'
+const CROSS = 'http://localhost:8765/frame-inner.html'
+let { send: sw } = await wakeWorker()
+await pair()
+check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+const page = cdp((await pageTarget()).webSocketDebuggerUrl)
+await page('Page.navigate', { url: `${PAGE}/frames.html` })
+await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')
+const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/frames.html'}).then(t => t[0].id)`)
+await showTab(`${PAGE}/frames.html`)
+await message({ action: 'lend', tabId })
+await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+
+// The test reads each frame's state through the page's own CDP session: same-site frames by
+// contentDocument, the cross-site one through its own target.
+const same = (expr: string) => evaluate(page, `(() => { const d = document.getElementById('same').contentDocument; return ${expr} })()`)
+const crossTarget = async () => cdp((await (await fetch('http://127.0.0.1:9333/json')).json()).find((t: any) => t.url === CROSS).webSocketDebuggerUrl)
+let crossPage = await crossTarget()
+const cross = (expr: string) => evaluate(crossPage, `(() => { const d = document; return ${expr} })()`)
+
+// The snapshot puts each frame's outline under its <iframe>, with its address.
+let o: string = (await call(A, 'snapshot')).result.outline
+const block = (url: string) => o.slice(o.indexOf(`Iframe "${url}"`)).split("\n").slice(0, 30).join('\n')
+check('same-site frame is read under its iframe', /Iframe "http:\/\/127\.0\.0\.1:8765\/frame-inner\.html"\n\s+RootWebArea "Inner"/.test(o) && /\[e\d+\] button "Inner button"/.test(block(`${PAGE}/frame-inner.html`)), o)
+check('cross-site frame is read under its iframe', /\[e\d+\] button "Inner button"/.test(block(CROSS)) && /\[e\d+\] clickable "Inner tile"/.test(block(CROSS)), o)
+const refIn = (url: string, pattern: RegExp) => refOf(block(url), pattern)
+
+for (const [label, url, read] of [['same-site', `${PAGE}/frame-inner.html`, same], ['cross-site', CROSS, cross]] as const) {
+  o = (await call(A, 'snapshot')).result.outline
+  const d = (await call(A, 'describe', { ref: refIn(url, /button "Inner button"/) })).result
+  check(`${label}: approval names the frame's address`, d?.url === url && d.name === 'Inner button', d)
+  const c = await call(A, 'click', { ref: refIn(url, /button "Inner button"/) })
+  check(`${label}: click lands in the frame`, c.result && (await read(`d.getElementById('out').textContent`)) === 'Inner clicked', { c, out: await read(`d.getElementById('out').textContent`) })
+  const t = await call(A, 'fill', { ref: refIn(url, /textbox "Inner field"/), value: 'hello' })
+  check(`${label}: fill types into the frame's field`, t.result && (await read(`d.getElementById('f').value`)) === 'hello', t)
+  await call(A, 'click', { ref: refIn(url, /checkbox "Inner box"/) })
+  check(`${label}: checkbox ticks`, (await read(`d.getElementById('c').checked`)) === true)
+  const s = await call(A, 'select', { ref: refIn(url, /combobox "Inner size"/), value: 'Large' })
+  check(`${label}: select picks an option`, s.result && (await read(`d.getElementById('s').value`)) === 'Large', s)
+  const k = await call(A, 'click', { ref: refIn(url, /clickable "Inner tile"/) })
+  check(`${label}: a role-less clickable in the frame`, (await read(`d.getElementById('out').textContent`)) === 'Tile opened', { k, block: block(url) })
+}
+
+// Waiting sees text that appears inside a cross-site frame.
+setTimeout(() => cross(`d.getElementById('out').textContent = 'Late news'`), 500)
+const w = await call(A, 'wait_for', { text: 'Late news', timeout_ms: 5000 })
+check('wait_for sees text inside a cross-site frame', w.result?.matched, w)
+
+// An overlay on the page around a frame covers the frame's elements too.
+o = (await call(A, 'snapshot')).result.outline
+await evaluate(page, `document.getElementById('overlay').style.display = 'block'`)
+for (const url of [`${PAGE}/frame-inner.html`, CROSS]) {
+  const r = await call(A, 'click', { ref: refIn(url, /button "Inner button"/) })
+  check(`an overlay over the ${url.includes('localhost') ? 'cross' : 'same'}-site frame is refused`, /covers/.test(r.error ?? '') && (await evaluate(page, 'document.title')) === 'Frames', r)
+}
+await evaluate(page, `document.getElementById('overlay').style.display = 'none'`)
+
+// A frame that loads another document makes its refs stale, even though the page didn't change.
+o = (await call(A, 'snapshot')).result.outline
+const stale = refIn(CROSS, /button "Inner button"/)
+await evaluate(crossPage, `location.reload()`)
+await Bun.sleep(1000)
+crossPage = await crossTarget()
+const r = await call(A, 'click', { ref: stale })
+check('a ref in a frame that reloaded is refused', /changed since the snapshot/.test(r.error ?? ''), r)
+
+// A restarted worker finds the cross-site frame again.
+;({ send: sw } = await restartWorker())
+await until(async () => (await api('/status', null)).extension_connected)
+o = (await call(A, 'snapshot')).result.outline
+const again = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
+check('after a worker restart the cross-site frame is read and clicked', again.result && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', { again, o: block(CROSS) })
+done()

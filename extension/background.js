@@ -526,7 +526,87 @@ function originOf(url) {
   }
 }
 
-const cdp = (target, method, params = {}) => chrome.debugger.sendCommand(target, method, params);
+// A target is the tab, or a frame in it: a cross-site frame runs in its own process and is reached
+// through its own session; `frameId` picks a frame within a process and isn't part of the address.
+const cdp = (target, method, params = {}) => chrome.debugger.sendCommand(target.sessionId ? {tabId: target.tabId, sessionId: target.sessionId} : {tabId: target.tabId}, method, params);
+
+/** Sessions of each tab's cross-site frames: sessionId -> the session of the frame around it. */
+const frameSessions = new Map();
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  const sessions = frameSessions.get(source.tabId);
+  if (!sessions) return;
+  if (method === "Target.attachedToTarget" && params.targetInfo?.type === "iframe") {
+    sessions.set(params.sessionId, source.sessionId);
+    // And the cross-site frames inside that one.
+    cdp({tabId: source.tabId, sessionId: params.sessionId}, "Target.setAutoAttach", AUTO_ATTACH).catch(() => {});
+  } else if (method === "Target.detachedFromTarget") sessions.delete(params.sessionId);
+});
+const AUTO_ATTACH = {autoAttach: true, waitForDebuggerOnStart: false, flatten: true};
+
+/**
+ * Every frame of the tab a snapshot reads, as targets, keyed by the <iframe> that holds it:
+ * `${sessionId of that element} ${its backendNodeId}`. A frame in another process has `cross`, the
+ * <iframe> it sits in and the target around it, as its coordinates start at that element's corner.
+ */
+async function frameTargets(top) {
+  if (!frameSessions.has(top.tabId)) {
+    frameSessions.set(top.tabId, new Map());
+    // Off and on again, so a restarted worker hears about the frames attached before it.
+    await cdp(top, "Target.setAutoAttach", {...AUTO_ATTACH, autoAttach: false}).catch(() => {});
+    await cdp(top, "Target.setAutoAttach", AUTO_ATTACH).catch(() => {});
+  }
+  const frames = new Map();
+  // The frames within one process, from its root target down.
+  const local = async (root) => {
+    const {frameTree} = await cdp(root, "Page.getFrameTree");
+    const walk = async (tree) => {
+      for (const child of tree.childFrames || []) {
+        const owner = await cdp(root, "DOM.getFrameOwner", {frameId: child.frame.id}).catch(() => null);
+        if (owner) frames.set(`${root.sessionId ?? ""} ${owner.backendNodeId}`, {...root, frameId: child.frame.id, ad: isAd(child.frame)});
+        await walk(child);
+      }
+    };
+    await walk(frameTree);
+    return frameTree.frame;
+  };
+  await local(top);
+  const roots = new Map([[undefined, top]]);
+  // Parents first: each session joined the map after the one around it.
+  for (const [sessionId, parentId] of frameSessions.get(top.tabId)) {
+    const parent = roots.get(parentId);
+    if (!parent) continue;
+    try {
+      const target = {tabId: top.tabId, sessionId};
+      const frame = await local(target);
+      const owner = await cdp(parent, "DOM.getFrameOwner", {frameId: frame.id});
+      const root = {...target, cross: {owner: owner.backendNodeId, parent}};
+      roots.set(sessionId, root);
+      frames.set(`${parentId ?? ""} ${owner.backendNodeId}`, {...root, ad: isAd(frame)});
+      // The frames found inside it carry its crossing too.
+      for (const [key, f] of frames) if (f.sessionId === sessionId && !f.cross) frames.set(key, {...f, cross: root.cross});
+    } catch {
+      // A frame that went away while it was read.
+    }
+  }
+  return frames;
+}
+
+const isAd = (frame) => !!frame.adFrameStatus && frame.adFrameStatus.adFrameType !== "none";
+
+/** A frame's URL and document ID now; a session that has gone throws. */
+async function frameDocument(target) {
+  const {frameTree} = await cdp(target, "Page.getFrameTree");
+  const find = (tree) => tree.frame.id === (target.frameId ?? frameTree.frame.id) ? tree.frame : (tree.childFrames || []).map(find).find(Boolean);
+  const frame = find(frameTree);
+  if (!frame) throw new Error("frame gone");
+  return {url: frame.url, loader: frame.loaderId};
+}
+
+/** An isolated world in a target's frame, where the page's own overrides (of focus, contains, ...) don't apply. */
+async function world(target) {
+  const frameId = target.frameId ?? (await cdp(target, "Page.getFrameTree")).frameTree.frame.id;
+  return (await cdp(target, "Page.createIsolatedWorld", {frameId, worldName: "amp-browser-bridge"})).executionContextId;
+}
 
 /** The current document's ID, refusing if the tab has left the lent site. */
 async function documentID(target, lend) {
@@ -575,7 +655,8 @@ function walkTree(nodes, visit) {
  */
 async function clickables(target) {
   const {documents, strings} = await cdp(target, "DOMSnapshot.captureSnapshot", {computedStyles: ["cursor"]});
-  const {nodes, layout} = documents[0];
+  // A process snapshots all of its frames; documents[0] is its root.
+  const {nodes, layout} = (target.frameId && documents.find((d) => strings[d.frameId] === target.frameId)) || documents[0];
   const cursor = new Map(layout.nodeIndex.map((n, i) => [n, strings[layout.styles[i][0]]]));
   // Only what's laid out: a hidden element keeps its handler but can't be clicked.
   // Drag handles (splitters, resizers) listen for the mouse too, but a click on one does nothing.
@@ -691,24 +772,56 @@ async function markClickable(target, nodes, hints, interactive) {
 
 async function snapshot(target, lend, tab) {
   const doc = await documentID(target, lend);
-  const {nodes} = await cdp(target, "Accessibility.getFullAXTree");
+  const frames = await frameTargets(target);
+  const items = await outline(target, 0, frames);
+  // Numbered in the order shown, across frames.
+  const refs = {};
+  let count = 0;
+  const lines = [];
+  let size = 0;
+  let truncated = false;
+  for (const {depth, text, entry} of items) {
+    let line = "  ".repeat(depth);
+    if (entry) {
+      const ref = `e${++count}`;
+      refs[ref] = entry;
+      line += `[${ref}] `;
+    }
+    line += text;
+    size += line.length + 1;
+    if (size > SNAPSHOT_LIMIT) {
+      truncated = true;
+      break;
+    }
+    lines.push(line);
+  }
+  // The origin was checked before the read; a navigation during it would mix in another page.
+  if (await documentID(target, lend) !== doc) throw new Error("The page navigated while it was read. Take a new snapshot.");
+  await session.set(`refs:${target.tabId}`, {doc, refs});
+  return {title: tab.title, url: tab.url, truncated, outline: lines.join("\n")};
+}
+
+/**
+ * One frame's lines, each {depth, text, entry} with `entry` the ref's record for an element a ref
+ * goes to, and those of the frames inside it under their <iframe>, from `frames` (frameTargets).
+ */
+async function outline(target, base, frames, nesting = 0) {
+  const top = !target.sessionId && !target.frameId;
+  // Refs in a frame record which one, and its document then, so an action goes there or nowhere.
+  const where = top ? null : {sessionId: target.sessionId, frameId: target.frameId, cross: target.cross, ...await frameDocument(target)};
+  const {nodes} = await cdp(target, "Accessibility.getFullAXTree", target.frameId ? {frameId: target.frameId} : {});
   const {hints, tabbable, identity} = await clickables(target);
   // A control by its role, or an element a page put in the Tab order, such as a grid's cells.
   // Chrome reports focus as a property; an element only a script can focus (tabindex -1) isn't one.
   const interactive = (node, role) => INTERACTIVE.has(role) ||
     (tabbable.has(node.backendDOMNodeId) && !!node.properties?.some((p) => p.name === "focusable" && p.value?.value));
   await markClickable(target, nodes, hints, interactive);
-  const refs = {};
-  let count = 0;
-  const lines = [];
-  let size = 0;
-  let truncated = false;
+  const items = [];
   walkTree(nodes, (node, role, name, depth) => {
-    let line = "  ".repeat(depth);
+    depth += base;
+    let entry = null, text;
     if (node.backendDOMNodeId && (interactive(node, role) || node.clickable)) {
-      const ref = `e${++count}`;
-      refs[ref] = {backendNodeId: node.backendDOMNodeId, role, name: node.name?.value || ""};
-      line += `[${ref}] `;
+      entry = {backendNodeId: node.backendDOMNodeId, role, name: node.name?.value || "", ...(where && {frame: where})};
     }
     if (node.clickable) {
       // Shown, and named in approval prompts, by its text: it has no role or name of its own.
@@ -717,31 +830,45 @@ async function snapshot(target, lend, tab) {
       const {hint} = node.clickable;
       const dom = identity(node.backendDOMNodeId);
       const label = (name || dom.text).slice(0, 200);
-      refs[`e${count}`].label = label || (hint ? `.${hint}` : "");
-      refs[`e${count}`].identity = dom.key;
-      line += `clickable${label ? ` ${JSON.stringify(label.slice(0, 200))}` : hint ? ` (class ${JSON.stringify(hint)})` : ""}`;
+      entry.label = label || (hint ? `.${hint}` : "");
+      entry.identity = dom.key;
+      text = `clickable${label ? ` ${JSON.stringify(label)}` : hint ? ` (class ${JSON.stringify(hint)})` : ""}`;
     } else {
       name = name.slice(0, 200);
-      line += role === "StaticText" ? JSON.stringify(name) : `${role}${name ? ` ${JSON.stringify(name)}` : ""}`;
+      text = role === "StaticText" ? JSON.stringify(name) : `${role}${name ? ` ${JSON.stringify(name)}` : ""}`;
     }
     // Snapshots leave out what's typed in fields; the agent sees the field, not its contents.
     for (const p of node.properties || []) {
       // checked is a tristate string, so "false" is truthy: only "true" is checked.
-      if (p.name === "checked") line += p.value?.value === "true" ? " (checked)" : p.value?.value === "mixed" ? " (mixed)" : "";
-      else if (["disabled", "expanded", "selected"].includes(p.name) && p.value?.value) line += ` (${p.name})`;
+      if (p.name === "checked") text += p.value?.value === "true" ? " (checked)" : p.value?.value === "mixed" ? " (mixed)" : "";
+      else if (["disabled", "expanded", "selected"].includes(p.name) && p.value?.value) text += ` (${p.name})`;
     }
-    size += line.length + 1;
-    if (size > SNAPSHOT_LIMIT) {
-      truncated = true;
-      return false;
-    }
-    lines.push(line);
+    const frame = role === "Iframe" && frames.get(`${target.sessionId ?? ""} ${node.backendDOMNodeId}`);
+    // Ads are left out: they'd crowd the page with things nobody asked about.
+    if (frame?.ad) text += " (ad, not read)";
+    items.push({depth, text, entry});
+    if (frame && !frame.ad && nesting < FRAME_DEPTH) items.push({depth: depth + 1, frame});
   });
-  // The origin was checked before the read; a navigation during it would mix in another page.
-  if (await documentID(target, lend) !== doc) throw new Error("The page navigated while it was read. Take a new snapshot.");
-  await session.set(`refs:${target.tabId}`, {doc, refs});
-  return {title: tab.title, url: tab.url, truncated, outline: lines.join("\n")};
+  const out = [];
+  for (const item of items) {
+    if (!item.frame) {
+      out.push(item);
+      continue;
+    }
+    // A frame that went away while the page was read shows as empty.
+    const inner = await outline(item.frame, item.depth, frames, nesting + 1).catch(() => []);
+    if (inner.length) {
+      // Its address, as an action inside it is approved for that site.
+      const parent = out.at(-1);
+      parent.text += ` ${JSON.stringify(inner.url)}`;
+      out.push(...inner);
+    }
+  }
+  if (where) out.url = where.url;
+  return out;
 }
+
+const FRAME_DEPTH = 4;
 
 // Refs come from the latest snapshot. Refuse to act once the page has navigated or the element no
 // longer matches, so an action approved for one element never lands on another.
@@ -750,16 +877,21 @@ async function resolveRef(target, lend, ref) {
   const entry = saved?.refs[ref];
   if (!entry) throw new Error(`Unknown ref ${ref}. Take a new snapshot.`);
   if (await documentID(target, lend) !== saved.doc) throw new Error("The page changed since the snapshot. Take a new snapshot.");
-  const {nodes} = await cdp(target, "Accessibility.getPartialAXTree", {backendNodeId: entry.backendNodeId, fetchRelatives: false});
+  // In a frame, that frame must still hold the document the snapshot read.
+  const at = entry.frame ? {tabId: target.tabId, sessionId: entry.frame.sessionId, frameId: entry.frame.frameId, cross: entry.frame.cross} : target;
+  if (entry.frame && (await frameDocument(at).catch(() => null))?.loader !== entry.frame.loader) {
+    throw new Error(`The frame holding ${ref} changed since the snapshot. Take a new snapshot.`);
+  }
+  const {nodes} = await cdp(at, "Accessibility.getPartialAXTree", {backendNodeId: entry.backendNodeId, fetchRelatives: false});
   const node = nodes?.find((n) => n.backendDOMNodeId === entry.backendNodeId);
   if (!node || node.role?.value !== entry.role || (node.name?.value || "") !== entry.name) {
     throw new Error(`${ref} changed since the snapshot. Take a new snapshot.`);
   }
   // A clickable element has no role or name to check: its label came from its text and class.
-  if (entry.identity !== undefined && await isolated(target, entry.backendNodeId, clickableIdentity) !== entry.identity) {
+  if (entry.identity !== undefined && await isolated(at, entry.backendNodeId, clickableIdentity) !== entry.identity) {
     throw new Error(`${ref} changed since the snapshot. Take a new snapshot.`);
   }
-  return entry;
+  return {...entry, at};
 }
 
 /**
@@ -767,8 +899,7 @@ async function resolveRef(target, lend, ref) {
  * don't apply. `arg` is passed to `fn`: another node as {node: backendNodeId}, or {value}.
  */
 async function isolated(target, backendNodeId, fn, arg) {
-  const {frameTree} = await cdp(target, "Page.getFrameTree");
-  const {executionContextId} = await cdp(target, "Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "amp-browser-bridge"});
+  const executionContextId = await world(target);
   const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId});
   const args = [];
   if (arg?.node) args.push({objectId: (await cdp(target, "DOM.resolveNode", {backendNodeId: arg.node, executionContextId})).object.objectId});
@@ -795,7 +926,8 @@ async function describe(target, lend, tab, ref) {
     return {url: frameTree.frame.url, doc: frameTree.frame.loaderId, focused: await focusedNode(target, frameTree)};
   }
   const entry = await resolveRef(target, lend, ref);
-  return {ref, role: entry.label === undefined ? entry.role : "clickable", name: entry.label ?? entry.name, url: tab.url, secret: await isolated(target, entry.backendNodeId, isSecret)};
+  // In a frame, its address: the user approves an action on the site it goes to.
+  return {ref, role: entry.label === undefined ? entry.role : "clickable", name: entry.label ?? entry.name, url: entry.frame?.url ?? tab.url, secret: await isolated(entry.at, entry.backendNodeId, isSecret)};
 }
 
 /**
@@ -816,14 +948,47 @@ async function uncovered(target, backendNodeId, ref) {
     // add where that viewport is, or on a scrolled or pinch-zoomed page the check looks elsewhere.
     const {cssVisualViewport: view} = await cdp(target, "Page.getLayoutMetrics");
     const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false});
+    // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
     const ok = await isolated(target, backendNodeId, function (h) {
       for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
       const label = h.closest?.("label");
       const control = h.closest?.("a[href], button, input, select, textarea, [tabindex]");
       return label?.control === this && !(control && label.contains(control));
-    }, {node: hit.backendNodeId});
-    return ok && {x, y};
+    }, {node: hit.backendNodeId}).catch(() => false);
+    return ok && await outward(target, x, y);
   };
+  // A frame in another process measures from its own corner, where its <iframe> is in the page
+  // around it; that <iframe> must be on top there too, or the input lands on whatever covers it.
+  const outward = async (frame, x, y) => {
+    for (; frame.cross; frame = frame.cross.parent) {
+      const {owner, parent} = frame.cross;
+      const {model} = await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner});
+      x += model.content[0];
+      y += model.content[1];
+      const {cssVisualViewport: view} = await cdp(parent, "Page.getLayoutMetrics");
+      const hit = await cdp(parent, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false});
+      if (hit.backendNodeId !== owner) return false;
+    }
+    // The hit test reads the whole page, but input only reaches what's in the window.
+    const {cssVisualViewport: view} = await cdp(frame, "Page.getLayoutMetrics");
+    if (x < 0 || y < 0 || x > view.clientWidth || y > view.clientHeight) return false;
+    // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
+    // wait for the page to draw again, or the input lands on the page around the frame. A tab in
+    // the background never draws, so not forever.
+    if (target.cross) {
+      await cdp(frame, "Runtime.evaluate", {contextId: await world(frame), awaitPromise: true,
+        expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
+    }
+    return {x, y};
+  };
+  // Scrolling inside a frame in another process scrolls the page around it later, after this has
+  // measured: so bring each <iframe> into view in its own page first, outermost first.
+  const reveal = async (frame) => {
+    if (!frame.cross) return;
+    await reveal(frame.cross.parent);
+    await cdp(frame.cross.parent, "DOM.scrollIntoViewIfNeeded", {backendNodeId: frame.cross.owner});
+  };
+  await reveal(target);
   const at = await onTop(backendNodeId);
   if (at) return at;
   // Custom checkboxes and radios often draw a picture of the box over the real one, which nothing
@@ -837,8 +1002,7 @@ async function uncovered(target, backendNodeId, ref) {
 
 /** Backend node IDs of a checkbox's or radio button's labels, read in an isolated world; none for other elements. */
 async function labelsOf(target, backendNodeId) {
-  const {frameTree} = await cdp(target, "Page.getFrameTree");
-  const {executionContextId} = await cdp(target, "Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "amp-browser-bridge"});
+  const executionContextId = await world(target);
   const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId});
   const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, functionDeclaration: "function () { return this.type === 'checkbox' || this.type === 'radio' ? [...this.labels] : []; }"});
   const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
@@ -864,8 +1028,9 @@ function hasFocus() {
 }
 
 async function click(target, lend, ref, effects) {
-  const {backendNodeId} = await resolveRef(target, lend, ref);
-  const {x, y} = await uncovered(target, backendNodeId, ref);
+  const {backendNodeId, at} = await resolveRef(target, lend, ref);
+  // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
+  const {x, y} = await uncovered(at, backendNodeId, ref);
   effects.sent = true;
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
@@ -875,13 +1040,13 @@ async function click(target, lend, ref, effects) {
 
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
 async function replaceText(target, lend, ref, text, effects) {
-  const {backendNodeId} = await resolveRef(target, lend, ref);
-  await uncovered(target, backendNodeId, ref);
+  const {backendNodeId, at} = await resolveRef(target, lend, ref);
+  await uncovered(at, backendNodeId, ref);
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
   effects.sent = true;
-  const focused = await isolated(target, backendNodeId, function () {
+  const focused = await isolated(at, backendNodeId, function () {
     this.focus();
     if (typeof this.select === "function") this.select();
     else {
@@ -897,8 +1062,8 @@ async function replaceText(target, lend, ref, text, effects) {
   if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
   await cdp(target, "Input.insertText", {text});
   // The page could still move focus between the check and the insert; then the outcome is unknown.
-  if (!await isolated(target, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
-  return backendNodeId;
+  if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
+  return {backendNodeId, at};
 }
 
 async function type(target, lend, ref, text, submit, effects) {
@@ -912,9 +1077,10 @@ async function fill(target, lend, ref, value, submit, approvedSecret, effects) {
   // as you type can't make the result show it.
   // approvedSecret: the approval prompt hid the value, so the result does too, even if the user
   // has since shown the password.
-  const before = approvedSecret || await isolated(target, (await resolveRef(target, lend, ref)).backendNodeId, isSecret);
-  const backendNodeId = await replaceText(target, lend, ref, value, effects);
-  const secret = before || await isolated(target, backendNodeId, isSecret);
+  const resolved = approvedSecret || await resolveRef(target, lend, ref);
+  const before = approvedSecret || await isolated(resolved.at, resolved.backendNodeId, isSecret);
+  const {backendNodeId, at} = await replaceText(target, lend, ref, value, effects);
+  const secret = before || await isolated(at, backendNodeId, isSecret);
   // Enter last: a submit can navigate, and then the field is gone.
   if (submit) await sendKey(target, parseKey("Enter"));
   return {filled: ref, value: secret ? `(hidden: ${[...value].length} characters)` : value.slice(0, 80), submitted: submit};
@@ -973,11 +1139,11 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
     if (frameTree.frame.loaderId !== doc || frameTree.frame.url !== url || await focusedNode(target, frameTree) !== focused) throw new Error("The page changed since this key press was approved, so no key was pressed. Take a new snapshot.");
   }
   if (ref) {
-    const {backendNodeId} = await resolveRef(target, lend, ref);
-    await uncovered(target, backendNodeId, ref);
+    const {backendNodeId, at} = await resolveRef(target, lend, ref);
+    await uncovered(at, backendNodeId, ref);
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
     effects.sent = true;
-    if (!await isolated(target, backendNodeId, function () {
+    if (!await isolated(at, backendNodeId, function () {
       this.focus();
       let active = document.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
@@ -990,13 +1156,13 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
 }
 
 async function select(target, lend, ref, value, effects) {
-  const {backendNodeId} = await resolveRef(target, lend, ref);
-  await uncovered(target, backendNodeId, ref);
+  const {backendNodeId, at} = await resolveRef(target, lend, ref);
+  await uncovered(at, backendNodeId, ref);
   // Matched, checked and changed in one step in the page, so it can't disable the option in between.
   // Set as a person would pick it: the page hears input and change, and like a plain click only this
   // option stays selected, in a multi-select too.
   effects.sent = true;
-  const found = await isolated(target, backendNodeId, function (wanted) {
+  const found = await isolated(at, backendNodeId, function (wanted) {
     if (!(this instanceof HTMLSelectElement)) return {error: "is not a <select>. For a custom dropdown, click it, then click the option"};
     if (this.disabled) return {error: "is disabled"};
     const norm = (s) => s.replace(/\s+/g, " ").trim();
@@ -1039,13 +1205,17 @@ async function waitFor(target, lend, args) {
     let met = !url || current.includes(url);
     if (met && (text || role)) {
       // Read the page as a snapshot does, so a wait never finds what's typed in a field.
-      const {nodes} = await cdp(target, "Accessibility.getFullAXTree").catch(() => ({nodes: []}));
+      // In its frames too, as a snapshot shows them, but not ads.
+      const frames = [target, ...[...(await frameTargets(target).catch(() => new Map())).values()].filter((f) => !f.ad)];
       let seen = "";
       let found = !role;
-      walkTree(nodes, (node, r, n) => {
-        if (text) seen += ` ${n.toLowerCase()}`;
-        if (!found && r === role && (!name || n.toLowerCase().includes(name))) found = true;
-      });
+      for (const frame of frames) {
+        const {nodes} = await cdp(frame, "Accessibility.getFullAXTree", frame.frameId ? {frameId: frame.frameId} : {}).catch(() => ({nodes: []}));
+        walkTree(nodes, (node, r, n) => {
+          if (text) seen += ` ${n.toLowerCase()}`;
+          if (!found && r === role && (!name || n.toLowerCase().includes(name))) found = true;
+        });
+      }
       met = found && (!text || seen.replace(/\s+/g, " ").includes(text));
     }
     // Every condition must hold on one document: if the page moved during the read, read again.
@@ -1582,6 +1752,8 @@ self.addEventListener("online", async () => {
 chrome.runtime.onStartup.addListener(() => chrome.storage.local.remove("agentTabs"));
 
 chrome.debugger.onDetach.addListener(async ({tabId}, reason) => {
+  // Its frames' sessions went with it.
+  frameSessions.delete(tabId);
   if (tabId === (await getLend())?.tabId) return stop();
   // Cancel on Chrome's "started debugging" bar takes Amp's tabs back too; they stay open as yours.
   if (reason === "canceled_by_user" && (await getAgentTabs())[tabId]) await forgetAgentTab(tabId);
