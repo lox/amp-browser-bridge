@@ -23,7 +23,12 @@ document.getElementById('sc-sheet').sheet.insertRule('.bXyzAb .sc-menu{color:inh
 document.getElementById('sc-sheet').sheet.insertRule('data-styled.g1[id="sc-abcdef"]{content:"bXyzAb,"}', 1)
 </script>
 <style data-emotion="css abcdef">.css-abcdef .css-chevron{background:#eee}</style>
-<link rel="stylesheet" href="data:text/css,div.svelte-dvinuz%7Bbackground:%23eee%7D.svelte-button%7Bcolor:inherit%7D">
+<link rel="stylesheet" href="data:text/css,%40media(min-width:1px)%7Bdiv.svelte-dvinuz%7Bbackground:%23eee%7D%7D.svelte-button%7Bcolor:inherit%7D">
+<div id="closed-sc-host"></div>
+<script>
+const csr = document.getElementById('closed-sc-host').attachShadow({mode: 'closed'})
+csr.innerHTML = `<style data-emotion="css shdwab">.css-shdwab{background:#eee}</style><div class="css-shdwab" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>`
+</script>
 <div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
 <div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
 <div class="Card__Icon-sc-f752c3ab-2 Card__Icon-sc-abcdef-2" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>

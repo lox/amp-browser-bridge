@@ -670,31 +670,8 @@ const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{4,})(?:-\d+)
 
 function scanGeneratedClasses() {
   const out = [];
-  for (const el of document.querySelectorAll("style")) {
-    const emotion = (el.getAttribute("data-emotion") || "").trim();
-    if (emotion) {
-      const [key, ...ids] = emotion.split(/\s+/);
-      for (const id of ids) if (key && id) out.push(`${key}-${id}`);
-    }
-    const id = el.id || "";
-    if (id.startsWith("__jsx-")) out.push(`jsx-${id.slice(6)}`);
-    if (/^svelte-[a-z0-9]{1,8}$/.test(id)) out.push(id);
-    if (el.hasAttribute("data-styled")) {
-      const text = el.textContent || "";
-      for (const m of text.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*;?\s*\})?|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
-        out.push(m[1] || m[3]);
-        if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) out.push(dyn.trim());
-      }
-    }
-  }
-  for (const sheet of document.styleSheets) {
-    let rules;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    const isStyled = sheet.ownerNode?.hasAttribute?.("data-styled");
+  const seen = new Set();
+  const visitRules = (rules, isStyled) => {
     for (const rule of rules || []) {
       const css = rule.cssText || "";
       if (isStyled) {
@@ -707,8 +684,29 @@ function scanGeneratedClasses() {
       for (const m of sel.matchAll(/(?:[a-zA-Z0-9_*)\]]|::?[a-zA-Z-]+)\.(svelte-[a-z0-9]{1,8})\b/g)) {
         out.push(m[1]);
       }
+      if (rule.cssRules) visitRules(rule.cssRules, isStyled);
+      if (rule.styleSheet) visitSheet(rule.styleSheet);
     }
-  }
+  };
+  const visitSheet = (sheet) => {
+    if (!sheet || seen.has(sheet)) return;
+    seen.add(sheet);
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      return;
+    }
+    visitRules(rules, !!sheet.ownerNode?.hasAttribute?.("data-styled"));
+  };
+  const visitRoot = (root) => {
+    for (const sheet of root.styleSheets || []) visitSheet(sheet);
+    for (const sheet of root.adoptedStyleSheets || []) visitSheet(sheet);
+    for (const el of root.querySelectorAll?.("*") || []) {
+      if (el.shadowRoot) visitRoot(el.shadowRoot);
+    }
+  };
+  visitRoot(document);
   return out;
 }
 
@@ -777,6 +775,28 @@ async function clickables(target) {
     returnByValue: true,
   }).then((r) => r.result?.value || [], () => []);
   const styleSheetGenerated = new Set(generatedList);
+  // Also scan <style> nodes in DOMSnapshot (which includes open and closed shadow roots).
+  nodes.nodeName.forEach((_, i) => {
+    if (tagOf(i) !== "style") return;
+    const emotion = attr(i, "data-emotion").trim();
+    if (emotion) {
+      const [key, ...ids] = emotion.split(/\s+/);
+      for (const id of ids) if (key && id) styleSheetGenerated.add(`${key}-${id}`);
+    }
+    const styleId = attr(i, "id");
+    if (styleId.startsWith("__jsx-")) styleSheetGenerated.add(`jsx-${styleId.slice(6)}`);
+    if (/^svelte-[a-z0-9]{1,8}$/.test(styleId)) styleSheetGenerated.add(styleId);
+    const css = (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3).map((k) => str(nodes.nodeValue[k])).join(" ");
+    if (hasAttr(i, "data-styled")) {
+      for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*;?\s*\})?|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
+        styleSheetGenerated.add(m[1] || m[3]);
+        if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) styleSheetGenerated.add(dyn.trim());
+      }
+    }
+    for (const m of css.matchAll(/(?:[a-zA-Z0-9_*)\]]|::?[a-zA-Z-]+)\.(svelte-[a-z0-9]{1,8})\b/g)) {
+      styleSheetGenerated.add(m[1]);
+    }
+  });
   const textCache = new Map();
   const textOf = (i) => {
     if (textCache.has(i)) return textCache.get(i);
