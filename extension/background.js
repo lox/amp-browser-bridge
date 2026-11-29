@@ -665,16 +665,12 @@ function isIconBox(bounds) {
   return w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4;
 }
 
-const KNOWN_ICON_WORDS = new Set(["minimize", "maximize", "restore", "collapse", "expand", "delete", "remove", "cancel", "submit", "search", "filter", "toggle", "refresh", "settings", "options"]);
-const GENERATED_HASH = /(?:(?:^|-)(?:css|sc|jsx|svelte)-)([a-zA-Z0-9]{5,})(?:-\d+)?$/;
+const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
+const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
+const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
 const isGeneratedClass = (t) => {
-  if (/__[a-z0-9_-]*-(?:sc-)?[a-z0-9]{4,}(?:-\d+)?$/i.test(t) || /^svelte-[a-z0-9]{6,}$/i.test(t)) return true;
-  const m = GENERATED_HASH.exec(t);
-  if (!m) return false;
-  const id = m[1];
-  if ((/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id))) return true;
-  // Base36 hashes occasionally land on all lowercase letters (`css-abcdef`, 6+ chars); keep real words (`css-close`, `css-minimize`).
-  return id.length >= 6 && !KNOWN_ICON_WORDS.has(id.toLowerCase());
+  const m = GENERATED_BEM_SC.exec(t) || GENERATED_PREFIX.exec(t);
+  return !!m && hasHashEntropy(m[1]);
 };
 
 function cleanIconClass(cls, bounds) {
@@ -780,28 +776,30 @@ async function clickables(target) {
       rawFound.add(i);
     }
   }
-  // An explicit toolbar/menubar with cursor:pointer or a delegated handler over 2+ icon buttons splits
-  // into those buttons; a generic card with two decorative icons stays one control.
-  const found = new Set();
-  for (const i of rawFound) {
-    const ownAttr = norm(attr(i, "aria-label") || attr(i, "title"));
-    const roleAttr = norm(attr(i, "role")).toLowerCase();
-    const isToolbar = roleAttr === "toolbar" || roleAttr === "menubar";
-    const direct = isToolbar && !ownAttr && !hasOwnDirectText(i)
-      ? (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 1 && !pseudo.has(k) && layoutMap.get(k)?.visible && !hiddenSubtree(k) && tagOf(k) !== "label")
-      : [];
-    if (direct.length >= 2 && direct.every(isToolbarIcon)) {
-      for (const k of direct) found.add(k);
-    } else {
-      found.add(i);
-    }
-  }
   const tabbable = new Set();
   nodes.attributes.forEach((_, i) => {
     if (!layoutMap.get(i)?.visible || hiddenSubtree(i)) return;
     const ti = attr(i, "tabindex").trim();
     if (ti !== "" && Number(ti) >= 0) tabbable.add(nodes.backendNodeId[i]);
   });
+  const hasChildAction = (k) =>
+    isClickableSet.has(k) || tabbable.has(nodes.backendNodeId[k]) || INTERACTIVE.has(norm(attr(k, "role")).toLowerCase());
+  // Split a shared-cursor bar into its icon children when it is an explicit toolbar/menubar or its
+  // children carry independent action signals; a generic card with decorative icons stays one control.
+  const found = new Set();
+  for (const i of rawFound) {
+    const ownAttr = norm(attr(i, "aria-label") || attr(i, "title"));
+    const roleAttr = norm(attr(i, "role")).toLowerCase();
+    const isToolbar = roleAttr === "toolbar" || roleAttr === "menubar";
+    const direct = !ownAttr && !hasOwnDirectText(i)
+      ? (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 1 && !pseudo.has(k) && layoutMap.get(k)?.visible && !hiddenSubtree(k) && tagOf(k) !== "label")
+      : [];
+    if (direct.length >= 2 && direct.every(isToolbarIcon) && (isToolbar || direct.every(hasChildAction))) {
+      for (const k of direct) found.add(k);
+    } else {
+      found.add(i);
+    }
+  }
   const hints = new Map();
   for (const i of found) {
     hints.set(nodes.backendNodeId[i], cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds));
