@@ -934,11 +934,12 @@ async function describe(target, lend, tab, ref) {
 }
 
 function hitMatchesPrimary(h) {
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
   for (let n = h; n && n !== label; n = n.parentNode || n.host) {
-    if (n !== this && n.matches?.("a[href], button, input, select, textarea, summary, [tabindex]")) return false;
+    if (n !== this && n.matches?.(NESTED)) return false;
   }
   return true;
 }

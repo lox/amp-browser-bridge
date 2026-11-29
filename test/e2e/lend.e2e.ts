@@ -87,6 +87,8 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a clickable sibling over a checkbox gets nothing; its label ticks the box', sibling.result && /checkbox "Accept terms" \(checked\)/.test(s7.outline) && !s7.outline.includes('Sibling got it'), { sibling, o: s7.outline })
   const tos = await call(A, 'click', { ref: refOf(s7, /checkbox "Read the terms"/) })
   check('a covered checkbox whose label is a link is refused', /covers/.test(tos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Link got it'), tos)
+  const ariaTos = await call(A, 'click', { ref: refOf(s7, /checkbox "ARIA terms"/) })
+  check('a checkbox covered at its centre by an ARIA link inside its label is refused', /covers/.test(ariaTos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('ARIA link got it'), ariaTos)
   const hidden = await call(A, 'click', { ref: refOf(s7, /button "Hidden button"/) })
   check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
