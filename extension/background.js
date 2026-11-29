@@ -665,12 +665,28 @@ function isIconBox(bounds) {
   return w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4;
 }
 
+const SEMANTIC_UI_WORDS = new Set([
+  "download", "upload", "minimize", "maximize", "restore", "collapse", "expand", "delete", "remove",
+  "cancel", "submit", "search", "filter", "toggle", "refresh", "settings", "options", "button",
+  "trigger", "handle", "header", "footer", "action", "actions", "active", "disabled", "checked",
+  "selected", "primary", "secondary", "warning", "danger", "success", "avatar", "status", "spinner",
+  "loader", "dropdown", "popover", "tooltip", "dialog", "drawer", "sidebar", "toolbar", "menubar",
+  "forward", "backward", "previous", "fullscreen", "bookmark", "favorite", "archive", "preview",
+  "print", "share", "export", "import",
+]);
 const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
 const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
-const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
+const GENERATED_PREFIX = /(?:^|-)(css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/i;
 const isGeneratedClass = (t) => {
-  const m = GENERATED_BEM_SC.exec(t) || GENERATED_PREFIX.exec(t);
-  return !!m && hasHashEntropy(m[1]);
+  const bem = GENERATED_BEM_SC.exec(t);
+  if (bem) return hasHashEntropy(bem[1]);
+  const m = GENERATED_PREFIX.exec(t);
+  if (!m) return false;
+  const [, prefix, id] = m;
+  if (hasHashEntropy(id)) return true;
+  // Emotion/Svelte/JSX base36 hashes occasionally land on all-lowercase letters (`css-abcdef`, `svelte-abcdef`);
+  // keep semantic UI words (`css-download`, `sc-menu`, `css-close`).
+  return id.length >= 6 && /^(?:css|svelte|jsx)$/i.test(prefix) && !SEMANTIC_UI_WORDS.has(id.toLowerCase());
 };
 
 function cleanIconClass(cls, bounds) {
@@ -784,8 +800,18 @@ async function clickables(target) {
   });
   const hasChildAction = (k) =>
     isClickableSet.has(k) || tabbable.has(nodes.backendNodeId[k]) || INTERACTIVE.has(norm(attr(k, "role")).toLowerCase());
-  // Split a shared-cursor bar into its icon children when it is an explicit toolbar/menubar or its
-  // children carry independent action signals; a generic card with decorative icons stays one control.
+  const arePeerButtons = (items) => {
+    // Peer buttons in a delegated bar aren't bare content <img> tags or tiny decorative status dots (< 10px),
+    // and share comparable dimensions rather than an avatar paired with a badge.
+    if (items.some((k) => tagOf(k) === "img")) return false;
+    const sizes = items.map((k) => layoutMap.get(k)?.bounds || [0, 0, 0, 0]);
+    if (sizes.some(([, , w, h]) => w < 10 || h < 10)) return false;
+    const ws = sizes.map((b) => b[2]), hs = sizes.map((b) => b[3]);
+    return Math.max(...ws) <= Math.min(...ws) * 2 && Math.max(...hs) <= Math.min(...hs) * 2;
+  };
+  // Split a shared-cursor or delegated bar into its icon children when it is an explicit toolbar/menubar,
+  // its children carry independent action signals, or a delegated parent wraps peer-sized icon buttons;
+  // a card/chip with an avatar and a decorative dot stays one control.
   const found = new Set();
   for (const i of rawFound) {
     const ownAttr = norm(attr(i, "aria-label") || attr(i, "title"));
@@ -794,7 +820,7 @@ async function clickables(target) {
     const direct = !ownAttr && !hasOwnDirectText(i)
       ? (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 1 && !pseudo.has(k) && layoutMap.get(k)?.visible && !hiddenSubtree(k) && tagOf(k) !== "label")
       : [];
-    if (direct.length >= 2 && direct.every(isToolbarIcon) && (isToolbar || direct.every(hasChildAction))) {
+    if (direct.length >= 2 && direct.every(isToolbarIcon) && (isToolbar || direct.every(hasChildAction) || (isClickableSet.has(i) && arePeerButtons(direct)))) {
       for (const k of direct) found.add(k);
     } else {
       found.add(i);
