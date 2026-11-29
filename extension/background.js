@@ -665,19 +665,62 @@ function isIconBox(bounds) {
   return w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4;
 }
 
-const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
 const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-[a-z0-9]{5,}(?:-\d+)?$/i;
 const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{4,})(?:-\d+)?$/;
-const isGeneratedClass = (t, styleSheetGenerated) => {
-  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t)) return true;
-  const m = GENERATED_PREFIX.exec(t);
-  return !!m && hasHashEntropy(m[1]);
-};
+
+function scanGeneratedClasses() {
+  const out = [];
+  for (const el of document.querySelectorAll("style")) {
+    const emotion = (el.getAttribute("data-emotion") || "").trim();
+    if (emotion) {
+      const [key, ...ids] = emotion.split(/\s+/);
+      for (const id of ids) if (key && id) out.push(`${key}-${id}`);
+    }
+    const id = el.id || "";
+    if (id.startsWith("__jsx-")) out.push(`jsx-${id.slice(6)}`);
+    if (/^svelte-[a-z0-9]{1,8}$/.test(id)) out.push(id);
+    if (el.hasAttribute("data-styled")) {
+      const text = el.textContent || "";
+      for (const m of text.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*;?\s*\})?|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
+        out.push(m[1] || m[3]);
+        if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) out.push(dyn.trim());
+      }
+    }
+  }
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    const isStyled = sheet.ownerNode?.hasAttribute?.("data-styled");
+    for (const rule of rules || []) {
+      const css = rule.cssText || "";
+      if (isStyled) {
+        for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*;?\s*\})?/g)) {
+          out.push(m[1]);
+          if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) out.push(dyn.trim());
+        }
+      }
+      const sel = rule.selectorText || "";
+      for (const m of sel.matchAll(/(?:[a-zA-Z0-9_*)\]]|::?[a-zA-Z-]+)\.(svelte-[a-z0-9]{1,8})\b/g)) {
+        out.push(m[1]);
+      }
+    }
+  }
+  return out;
+}
 
 function cleanIconClass(cls, bounds, styleSheetGenerated) {
   // Unnamed sprites only count when icon-sized: full-pane masks, cards and long scrollbars aren't icons.
   if (!isIconBox(bounds)) return "";
-  const tokens = (cls || "").trim().split(/\s+/).filter((t) => t && !isGeneratedClass(t, styleSheetGenerated));
+  const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
+  const tokens = (cls || "").trim().split(/\s+/).filter((t) => {
+    if (!t || styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t)) return false;
+    const m = GENERATED_PREFIX.exec(t);
+    return !(m && hasHashEntropy(m[1]));
+  });
   return tokens.join(" ").slice(0, 60);
 }
 
@@ -726,27 +769,14 @@ async function clickables(target) {
   nodes.parentIndex.forEach((p, i) => { if (p >= 0) kids.has(p) ? kids.get(p).push(i) : kids.set(p, [i]); });
   const pseudo = new Set(nodes.pseudoType?.index || []);
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
-  // Exact component IDs recorded in CSS-in-JS framework metadata (never arbitrary selectors inside
-  // their rules, which can legitimately target author classes like `.css-chevron` or `.sc-menu`).
-  const styleSheetGenerated = new Set();
-  nodes.nodeName.forEach((_, i) => {
-    if (tagOf(i) !== "style") return;
-    const emotion = attr(i, "data-emotion").trim();
-    if (emotion) {
-      const [key, ...ids] = emotion.split(/\s+/);
-      for (const id of ids) if (key && id) styleSheetGenerated.add(`${key}-${id}`);
-    }
-    const styleId = attr(i, "id");
-    if (styleId.startsWith("__jsx-")) styleSheetGenerated.add(`jsx-${styleId.slice(6)}`);
-    if (/^svelte-[a-z0-9]{1,8}$/.test(styleId)) styleSheetGenerated.add(styleId);
-    if (hasAttr(i, "data-styled")) {
-      const css = (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3).map((k) => str(nodes.nodeValue[k])).join(" ");
-      for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*\})?|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
-        styleSheetGenerated.add(m[1] || m[3]);
-        if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) styleSheetGenerated.add(dyn.trim());
-      }
-    }
-  });
+  // Exact component IDs from CSS-in-JS metadata (including CSSOM-injected `data-styled` rules and
+  // external Svelte compound selectors), never standalone author selectors like `.svelte-button`.
+  const generatedList = await cdp(target, "Runtime.evaluate", {
+    contextId: await world(target),
+    expression: `(${scanGeneratedClasses})()`,
+    returnByValue: true,
+  }).then((r) => r.result?.value || [], () => []);
+  const styleSheetGenerated = new Set(generatedList);
   const textCache = new Map();
   const textOf = (i) => {
     if (textCache.has(i)) return textCache.get(i);

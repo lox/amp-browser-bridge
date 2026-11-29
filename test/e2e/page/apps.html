@@ -17,13 +17,17 @@
 <!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites (including real styled-components static + dynamic classes, data-emotion, Svelte <style id="svelte-..."/>, and BEM -sc-), while nested semantic selectors inside those style tags stay intact; plus a body-delegated cursor:pointer icon. -->
 <span class="body-delegated" style="cursor:pointer;display:inline-block;width:16px;height:16px;background:#888"></span>
 <script>document.body.addEventListener('click', (e) => { if (e.target.closest?.('.body-delegated')) document.getElementById('out').textContent = 'Body delegated' })</script>
-<style data-styled="active" data-styled-version="6.1.0">.bXyzAb .sc-menu{color:inherit}/*!sc*/data-styled.g1[id="sc-abcdef"]{content:"bXyzAb,"}/*!sc*/</style>
+<style data-styled="active" data-styled-version="6.1.0" id="sc-sheet"></style>
+<script>
+document.getElementById('sc-sheet').sheet.insertRule('.bXyzAb .sc-menu{color:inherit}', 0)
+document.getElementById('sc-sheet').sheet.insertRule('data-styled.g1[id="sc-abcdef"]{content:"bXyzAb,"}', 1)
+</script>
 <style data-emotion="css abcdef">.css-abcdef .css-chevron{background:#eee}</style>
-<style id="svelte-oebag">.icon.svelte-oebag{background:#eee}</style>
+<link rel="stylesheet" href="data:text/css,div.svelte-dvinuz%7Bbackground:%23eee%7D.svelte-button%7Bcolor:inherit%7D">
 <div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
 <div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
 <div class="Card__Icon-sc-f752c3ab-2 Card__Icon-sc-abcdef-2" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
-<div class="sc-aXZVg css-1a2b3c sc-abcdef bXyzAb css-abcdef svelte-oebag svelte-1abc23" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
+<div class="sc-aXZVg css-1a2b3c sc-abcdef bXyzAb css-abcdef svelte-dvinuz svelte-1abc23" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
 <div role="application" aria-label="Control Panel" tabindex="0"><div role="group" aria-label="Logs" tabindex="0"><table><tr><td tabindex="0">Log cell 1</td><td tabindex="0">Log cell 2</td></tr></table></div></div>
 <div onclick="void 0"><div contenteditable="true">typed draft secret</div></div>
 <!-- Hidden, so not clickable, though it keeps its handler. -->
