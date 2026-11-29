@@ -48,14 +48,18 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const covered = await call(A, 'click', { ref: refOf(s1, /button "Covered"/) })
   check('click refused when an overlay covers the element, naming what covers it', /<div#overlay> covers/.test(covered.error ?? '') && !covered.unknown, covered)
   check('overlay received nothing', !(await call(A, 'snapshot')).result.outline.includes('Overlay got it'))
-  // A closing dialog/toast that clears within the settle window doesn't fail the click.
-  await pg('Runtime.evaluate', { expression: 'setTimeout(() => { document.getElementById("overlay").style.display = "none" }, 90)' })
+  // A closing dialog/toast (~300ms transition) that clears within the settle window doesn't fail the click.
+  await pg('Runtime.evaluate', { expression: 'setTimeout(() => { document.getElementById("overlay").style.display = "none" }, 280)' })
   await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /button "Covered"/) })
   check('click waits briefly for a closing overlay to clear', (await call(A, 'snapshot')).result.outline.includes('"Covered clicked!"'))
   // A sticky bar covering a control's centre still lets a visible uncovered part be clicked.
-  await pg('Runtime.evaluate', { expression: 'document.getElementById("out").textContent = "Reset"; const r = document.getElementById("covered").getBoundingClientRect(); const h = document.getElementById("half-cover"); h.style.top = r.top + "px"; h.style.height = Math.ceil(r.height * 0.6) + "px"; h.style.display = "block"' })
+  await pg('Runtime.evaluate', { expression: '(() => { document.getElementById("out").textContent = "Reset"; const r = document.getElementById("covered").getBoundingClientRect(); const h = document.getElementById("half-cover"); h.style.top = r.top + "px"; h.style.height = Math.ceil(r.height * 0.6) + "px"; h.style.display = "block"; })()' })
   await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /button "Covered"/) })
   check('click reaches the uncovered part when a bar covers the centre', (await call(A, 'snapshot')).result.outline.includes('"Covered clicked!"'))
+  // Fallback points never click a nested link inside a shadow root when the approved card's centre is covered.
+  await pg('Runtime.evaluate', { expression: '(() => { document.getElementById("out").textContent = "Reset"; const r = document.getElementById("shadow-card").getBoundingClientRect(); const h = document.getElementById("half-cover"); h.style.top = r.top + "px"; h.style.height = "24px"; h.style.display = "block"; })()' })
+  const shadowTry = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /button "Shadow card"/) })
+  check('fallback points refuse a nested control inside a shadow root', /covers/.test(shadowTry.error ?? '') && (await call(A, 'snapshot')).result.outline.includes('"Reset"'), shadowTry)
   await pg('Runtime.evaluate', { expression: 'document.getElementById("half-cover").style.display = "none"' })
   // A page that overrides focus() can't steer typing elsewhere.
   await pg('Runtime.evaluate', { expression: 'document.getElementById("q").focus = () => document.querySelector("a").focus()' })

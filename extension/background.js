@@ -936,17 +936,25 @@ async function describe(target, lend, tab, ref) {
 function hitMatchesPrimary(h) {
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
-  const control = h.closest?.("a[href], button, input, select, textarea, [tabindex]");
-  return label?.control === this && !(control && control !== this && label.contains(control));
+  if (label?.control !== this) return false;
+  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
+    if (n !== this && n.matches?.("a[href], button, input, select, textarea, summary, [tabindex]")) return false;
+  }
+  return true;
 }
 
 function hitMatchesFallback(h) {
-  const inner = h.closest?.("a[href], button, input, select, textarea, [role='button'], [role='link']");
-  if (inner && inner !== this && this.contains(inner)) return false;
-  for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n === this) return true;
+    if (n.matches?.(NESTED)) return false;
+  }
   const label = h.closest?.("label");
-  const control = h.closest?.("a[href], button, input, select, textarea, [tabindex]");
-  return label?.control === this && !(control && control !== this && label.contains(control));
+  if (label?.control !== this) return false;
+  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
+    if (n !== this && n.matches?.(NESTED)) return false;
+  }
+  return true;
 }
 
 async function describeNodeBrief(frame, backendNodeId) {
@@ -965,7 +973,7 @@ async function describeNodeBrief(frame, backendNodeId) {
   }).catch(() => "");
 }
 
-/** Candidate viewport points inside `node`: quad centres first, then visible-clipped quadrants. */
+/** Candidate viewport points inside `node`: true quad centres (`primary: true`), then visible-clipped fallbacks. */
 async function candidatePoints(target, node, view) {
   let {quads} = await cdp(target, "DOM.getContentQuads", {backendNodeId: node}).catch(() => ({quads: []}));
   if (!quads?.length) {
@@ -973,8 +981,8 @@ async function candidatePoints(target, node, view) {
     quads = model?.content ? [model.content] : [];
   }
   const pts = [];
-  const push = (x, y) => {
-    if (Number.isFinite(x) && Number.isFinite(y) && !pts.some(([px, py]) => Math.hypot(px - x, py - y) < 1)) pts.push([x, y]);
+  const push = (x, y, primary) => {
+    if (Number.isFinite(x) && Number.isFinite(y) && !pts.some((p) => Math.hypot(p.x - x, p.y - y) < 1)) pts.push({x, y, primary});
   };
   for (const q of quads) {
     if (!q || q.length < 8) continue;
@@ -985,15 +993,15 @@ async function candidatePoints(target, node, view) {
     const l = Math.max(0, minX), r = Math.min(view.clientWidth, maxX);
     const t = Math.max(0, minY), b = Math.min(view.clientHeight, maxY);
     if (r > l && b > t) {
-      if (cx >= l && cx <= r && cy >= t && cy <= b) push(cx, cy);
-      push((l + r) / 2, (t + b) / 2);
+      if (cx >= l && cx <= r && cy >= t && cy <= b) push(cx, cy, true);
+      push((l + r) / 2, (t + b) / 2, false);
       if (r - l >= 8 && b - t >= 8) {
         for (const [fx, fy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
-          push(l + (r - l) * fx, t + (b - t) * fy);
+          push(l + (r - l) * fx, t + (b - t) * fy, false);
         }
       }
     } else if (maxX > minX && maxY > minY) {
-      push(cx, cy);
+      push(cx, cy, true);
     }
   }
   return pts;
@@ -1055,12 +1063,11 @@ async function uncovered(target, backendNodeId, ref) {
       if (recordBlocker && !blocker) blocker = `Nothing visible is at ${ref} (something covers or hides it)`;
       return false;
     }
-    for (let i = 0; i < points.length; i++) {
-      const [x, y] = points[i];
+    for (const {x, y, primary} of points) {
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-      const ok = await isolated(target, backendNodeId, i === 0 ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      const ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
       if (!ok) {
         if (recordBlocker && !blocker) {
           const who = await describeNodeBrief(target, hit.backendNodeId);
@@ -1081,7 +1088,7 @@ async function uncovered(target, backendNodeId, ref) {
     await cdp(frame.cross.parent, "DOM.scrollIntoViewIfNeeded", {backendNodeId: frame.cross.owner});
   };
   let labels = null;
-  for (let attempt = 0; attempt < HIT_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= HIT_RETRIES; attempt++) {
     if (attempt > 0) {
       blocker = "";
       await sleep(HIT_RETRY_MS);
