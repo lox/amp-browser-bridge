@@ -21,10 +21,11 @@ const clickables = o.split('\n').filter((l) => / clickable/.test(l)).map((l) => 
 check('tiles under a pointer cursor get refs named by their text', refOf(o, /clickable "Shared Folder"$/) && refOf(o, /clickable "Network"$/), o)
 check('a div with its own click handler gets a ref', refOf(o, /clickable "Open logs"$/), o)
 check('an icon with no text gets a ref with its class as a hint', refOf(o, /clickable \(class "win-close"\)$/), o)
+check('an AX-pruned span toolbar under shared cursor:pointer gives each icon button its own ref', refOf(o, /clickable "Help"$/) && refOf(o, /clickable \(class "tool-min"\)$/), o)
 check('a grid header that listens for its cells gives each cell a ref', refOf(o, /clickable "Name"$/) && refOf(o, /clickable "Size"$/), o)
 check('a grid body that listens for its rows gives each row a ref', refOf(o, /clickable "alpha 1 GB"$/) && refOf(o, /clickable "beta 2 GB"$/), o)
-check('an element in the Tab order gets a ref, one only a script can focus does not', refOf(o, /clickable "Focusable cell"$/) && /^\s*heading "Section heading"$/m.test(o), o)
-check('nothing else: no hidden or aria-hidden element, region holding a control, drag handle, mousedown-only table, container, plain text or link twice', clickables.length === 9 && /\[e\d+\] button "Save"/.test(o) && /\[e\d+\] link "A link"/.test(o) && !o.includes('Secret') && !/\[e\d+\][^\n]*(Closed menu item|Hidden menu item|Region text|menu-item)/.test(o) && /\[e\d+\] button "Inner button"/.test(o) && !/\[e\d+\][^\n]*(Server name|Uptime)/.test(o), clickables)
+check('a generic element in the Tab order gets a ref; roving-focus cells, groups and headings do not', refOf(o, /clickable "Focusable cell"$/) && /^\s*heading "Section heading"$/m.test(o) && !/\[e\d+\][^\n]*(Log cell|Control Panel|Logs)/.test(o), o)
+check('nothing else: no scrollbar, large mask, CSS-in-JS hash, editable draft, hidden or aria-hidden element, region holding a control, drag handle, mousedown-only table, container, plain text or link twice', clickables.length === 11 && !/y-bar|module-list-mask|sc-f752c3ab|typed draft/.test(o) && /\[e\d+\] button "Save"/.test(o) && /\[e\d+\] link "A link"/.test(o) && !o.includes('Secret') && !/\[e\d+\][^\n]*(Closed menu item|Hidden menu item|Region text|menu-item)/.test(o) && /\[e\d+\] button "Inner button"/.test(o) && !/\[e\d+\][^\n]*(Server name|Uptime)/.test(o), clickables)
 
 const tile = refOf(o, /clickable "Network"$/)
 const d = (await call(A, 'describe', { ref: tile })).result
@@ -35,16 +36,27 @@ await call(A, 'click', { ref: refOf(o, /clickable "Open logs"$/) })
 check('clicking a div with its own handler', (await out()) === 'Logs opened', await out())
 await call(A, 'click', { ref: refOf(o, /clickable \(class "win-close"\)$/) })
 check('clicking an icon with no text', (await out()) === 'Closed', await out())
+await call(A, 'click', { ref: refOf(o, /clickable "Help"$/) })
+check('clicking a titled span icon in a shared-cursor toolbar', (await out()) === 'Help opened', await out())
+await call(A, 'click', { ref: refOf(o, /clickable \(class "tool-min"\)$/) })
+check('clicking a class-hinted span icon in a shared-cursor toolbar', (await out()) === 'Minimized', await out())
 await call(A, 'click', { ref: refOf(o, /clickable "Size"$/) })
 check('clicking a header cell', (await out()) === 'Sorted by Size', await out())
 await call(A, 'click', { ref: refOf(o, /clickable "beta 2 GB"$/) })
 check('clicking a row', (await out()) === 'Selected beta', await out())
 {
-  // A page that renames a clickable div after the snapshot can't get a click approved by its old name.
+  // A page that renames a clickable div (or its title) after the snapshot can't get a click approved by its old name.
   const s2 = (await call(A, 'snapshot')).result
   const ref = refOf(s2, /clickable "Shared Folder"$/)
   await evaluate(page, `document.querySelector('[data-app="Shared Folder"] span').textContent = 'Delete everything'`)
   const renamed = await call(A, 'click', { ref })
   check('a clickable renamed after the snapshot is refused', /changed since the snapshot/.test(renamed.error ?? '') && !/Shared Folder|Delete/.test(await out()), { renamed, out: await out() })
+  const helpRef = refOf(s2, /clickable "Help"$/)
+  await evaluate(page, `document.getElementById('help-btn').setAttribute('title', 'Wipe disk')`)
+  const retitled = await call(A, 'click', { ref: helpRef })
+  check('a synthetic clickable whose title changed after the snapshot is refused', /changed since the snapshot/.test(retitled.error ?? ''), retitled)
+  const ceRef = refOf(s2, /textbox$/)
+  const typed = await call(A, 'type', { ref: ceRef, text: 'updated note' })
+  check('a generic contenteditable gets a textbox ref without leaking its text and accepts typing', typed.result?.typed === ceRef && (await evaluate(page, `document.querySelector('[contenteditable]').textContent`)) === 'updated note', typed)
 }
 done()

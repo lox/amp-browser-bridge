@@ -7,8 +7,16 @@
 <script>document.getElementById('tiles').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) document.getElementById('out').textContent = 'Opened ' + t.dataset.app })</script>
 <!-- A div with its own handler and no pointer cursor. -->
 <div onclick="document.getElementById('out').textContent = 'Logs opened'">Open logs</div>
-<!-- An icon with no text, like a window's close button. -->
+<!-- An icon with no text, like a window's close button; and an AX-pruned <span> toolbar sharing cursor:pointer. -->
 <div class="win-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
+<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="tool-min" style="display:inline-block;width:16px;height:16px;background:#bbb"></span></div>
+<script>document.getElementById('win-tools').addEventListener('click', (e) => { if (e.target.classList.contains('tool-help')) document.getElementById('out').textContent = 'Help opened'; if (e.target.classList.contains('tool-min')) document.getElementById('out').textContent = 'Minimized' })</script>
+<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprite, and roving-focus cells/groups. -->
+<div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
+<div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
+<div class="Card__Icon-sc-f752c3ab-2" style="cursor:pointer;width:16px;height:16px;background:#eee"></div>
+<div role="application" aria-label="Control Panel" tabindex="0"><div role="group" aria-label="Logs" tabindex="0"><table><tr><td tabindex="0">Log cell 1</td><td tabindex="0">Log cell 2</td></tr></table></div></div>
+<div onclick="void 0"><div contenteditable="true">typed draft secret</div></div>
 <!-- Hidden, so not clickable, though it keeps its handler. -->
 <div style="display:none" onclick="document.getElementById('out').textContent = 'Secret'">Secret action</div>
 <!-- A container that listens for its button's clicks: the button gets the ref. -->
