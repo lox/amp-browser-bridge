@@ -46,11 +46,17 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   await pg('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "block"' })
   const s1 = (await call(A, 'snapshot')).result
   const covered = await call(A, 'click', { ref: refOf(s1, /button "Covered"/) })
-  check('click refused when an overlay covers the element', /covers/.test(covered.error ?? '') && !covered.unknown, covered)
+  check('click refused when an overlay covers the element, naming what covers it', /<div#overlay> covers/.test(covered.error ?? '') && !covered.unknown, covered)
   check('overlay received nothing', !(await call(A, 'snapshot')).result.outline.includes('Overlay got it'))
-  await pg('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "none"' })
+  // A closing dialog/toast that clears within the settle window doesn't fail the click.
+  await pg('Runtime.evaluate', { expression: 'setTimeout(() => { document.getElementById("overlay").style.display = "none" }, 90)' })
   await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /button "Covered"/) })
-  check('same click lands once the overlay is gone', (await call(A, 'snapshot')).result.outline.includes('"Covered clicked!"'))
+  check('click waits briefly for a closing overlay to clear', (await call(A, 'snapshot')).result.outline.includes('"Covered clicked!"'))
+  // A sticky bar covering a control's centre still lets a visible uncovered part be clicked.
+  await pg('Runtime.evaluate', { expression: 'document.getElementById("out").textContent = "Reset"; const r = document.getElementById("covered").getBoundingClientRect(); const h = document.getElementById("half-cover"); h.style.top = r.top + "px"; h.style.height = Math.ceil(r.height * 0.6) + "px"; h.style.display = "block"' })
+  await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /button "Covered"/) })
+  check('click reaches the uncovered part when a bar covers the centre', (await call(A, 'snapshot')).result.outline.includes('"Covered clicked!"'))
+  await pg('Runtime.evaluate', { expression: 'document.getElementById("half-cover").style.display = "none"' })
   // A page that overrides focus() can't steer typing elsewhere.
   await pg('Runtime.evaluate', { expression: 'document.getElementById("q").focus = () => document.querySelector("a").focus()' })
   const t = await call(A, 'type', { ref: refOf((await call(A, 'snapshot')).result, /textbox "Search"/), text: 'safe' })

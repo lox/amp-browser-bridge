@@ -6,7 +6,8 @@
 </form>
 <p id="out">Nothing yet</p>
 <a href="/other.html">Other page</a>
-<button id="covered" onclick="document.getElementById('out').textContent='Covered clicked!'">Covered</button>
+<button id="covered" style="height:36px;padding:0 16px" onclick="document.getElementById('out').textContent='Covered clicked!'">Covered</button>
+<div id="half-cover" style="position:fixed;left:0;right:0;top:0;height:0;z-index:1;background:transparent;display:none" onclick="document.getElementById('out').textContent='Half cover got it'"></div>
 <div id="overlay" style="position:fixed;inset:0;z-index:1;background:transparent;display:none" onclick="document.getElementById('out').textContent='Overlay got it'"></div>
 <label><input type="checkbox" id="cb" style="position:absolute;clip:rect(0 0 0 0);width:1px;height:1px;margin:0"><span style="display:inline-block;padding:4px">Agree</span></label>
 <!-- Synology DSM's checkbox: the input is 1px and see-through, and a sibling sprite drawn on top of it shows the state.

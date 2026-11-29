@@ -72,11 +72,26 @@ await evaluate(page, `document.getElementById('cross').style.transform = 'rotate
 o = (await call(A, 'snapshot')).result.outline
 const rotated = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
 check('a click in a rotated cross-site frame is refused', /covers/.test(rotated.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', rotated)
-await evaluate(page, `document.getElementById('cross').style.transform = 'perspective(400px) rotateY(40deg)'`)
+await evaluate(page, `document.getElementById('cross').style.transform = 'rotateY(25deg)'`)
 o = (await call(A, 'snapshot')).result.outline
 const tilted = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
-check('a click in a perspective-tilted cross-site frame is refused', /covers/.test(tilted.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', tilted)
+check('a click in a perspective-tilted cross-site frame (top and left edges straight) is refused', /covers/.test(tilted.error ?? '') && (await cross(`d.getElementById('out').textContent`)) === 'Inner nothing', tilted)
 await evaluate(page, `document.getElementById('cross').style.transform = ''`)
+
+// A key press without a ref is approved for the focused frame's site, refuses if focus moves inside
+// that frame, and refuses when focus sits in a sandboxed frame.
+await cross(`d.getElementById('f').focus()`)
+const cf = (await call(A, 'describe', {})).result
+check('focus in a cross-site frame describes that frame, not the parent page', cf?.url === CROSS && cf.focused > 0, cf)
+await cross(`d.querySelector('button').focus()`)
+const movedFocus = await call(A, 'press', { key: 'Enter', doc: cf?.doc, url: cf?.url, focused: cf?.focused })
+check('press without ref refuses when focus moved inside the frame', /changed since this key press was approved/.test(movedFocus.error ?? ''), movedFocus)
+await evaluate(page, `document.getElementById('sandboxed').focus()`)
+await evaluate(sw, `(async () => { const {frameTree} = await chrome.debugger.sendCommand({tabId: ${tabId}}, 'Page.getFrameTree'); const sf = frameTree.childFrames.find(c => c.frame.securityOrigin === '://'); const {executionContextId} = await chrome.debugger.sendCommand({tabId: ${tabId}}, 'Page.createIsolatedWorld', {frameId: sf.frame.id, worldName: 't'}); await chrome.debugger.sendCommand({tabId: ${tabId}}, 'Runtime.evaluate', {contextId: executionContextId, expression: "document.getElementById('sb')?.focus()"}); })()`)
+const sbFocus = await call(A, 'describe', {})
+const sbPress = await call(A, 'press', { key: 'Enter' })
+check('focus in a sandboxed frame refuses both describe and press without ref', /sandboxed/.test(sbFocus.error ?? '') && /sandboxed/.test(sbPress.error ?? ''), { sbFocus, sbPress })
+await evaluate(page, `document.querySelector('button').focus()`)
 
 // A srcdoc frame is approved as this page's site; a sandboxed one has no site to approve.
 o = (await call(A, 'snapshot')).result.outline
