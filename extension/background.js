@@ -1525,7 +1525,8 @@ async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   if (!Number.isFinite(Number(rawX)) || !Number.isFinite(Number(rawY))) {
     throw new Error("x and y must be finite viewport pixel numbers.");
   }
-  const x = Number(rawX), y = Number(rawY);
+  // Canonicalize once to integer viewport CSS pixels so hit-testing, crop, prompt and dispatch match.
+  const x = Math.round(Number(rawX)), y = Math.round(Number(rawY));
   const {frameTree} = await cdp(target, "Page.getFrameTree");
   if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
     throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
@@ -1533,7 +1534,7 @@ async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   const topMainFrameId = frameTree.frame.id;
   const {cssVisualViewport: topView} = await cdp(target, "Page.getLayoutMetrics");
   if (x < 0 || y < 0 || x > topView.clientWidth || y > topView.clientHeight) {
-    throw new Error(`Coordinates (${Math.round(x)}, ${Math.round(y)}) are outside the ${Math.round(topView.clientWidth)}x${Math.round(topView.clientHeight)} viewport.`);
+    throw new Error(`Coordinates (${x}, ${y}) are outside the ${Math.round(topView.clientWidth)}x${Math.round(topView.clientHeight)} viewport.`);
   }
   const frames = await frameTargets(target);
   let cur = target;
@@ -1589,6 +1590,8 @@ async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   if (inspected?.unreachableFrame) throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) is unreachable.`);
   if (!inspected || inspected.empty) throw new Error(`Nothing is at (${Math.round(x)}, ${Math.round(y)}).`);
   const token = JSON.stringify([
+    x,
+    y,
     url,
     frameTree.frame.loaderId,
     frameDoc,
@@ -1600,7 +1603,7 @@ async function pointState(target, lend, tab, rawX, rawY, withCrop) {
     inspected.identity,
   ]);
   const crop = withCrop ? await capturePointCrop(target, topView, x, y) : undefined;
-  return {role: inspected.role, name: inspected.name, url, token, ...(crop && {crop}), cross: !!cur.sessionId};
+  return {role: inspected.role, name: inspected.name, url, x, y, token, ...(crop && {crop}), cross: !!cur.sessionId};
 }
 
 async function click(target, lend, ref, rawX, rawY, token, effects) {
@@ -1616,8 +1619,8 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
     if (token != null && now.token !== token) {
       throw new Error("The element or scroll position at those coordinates changed since the click was approved, so nothing was clicked. Take a new screenshot.");
     }
-    x = Number(rawX);
-    y = Number(rawY);
+    x = now.x;
+    y = now.y;
     cross = now.cross;
   } else {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);

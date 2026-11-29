@@ -38,8 +38,12 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     if (hasRef === hasXY) {
       throw new Error('Pass either ref (from browser_snapshot) or finite x and y viewport coordinates (from browser_screenshot), not both.')
     }
-    if (hasXY && (!Number.isFinite(Number(input.x)) || !Number.isFinite(Number(input.y)))) {
-      throw new Error('x and y must be finite viewport pixel numbers.')
+    if (hasXY) {
+      if (!Number.isFinite(Number(input.x)) || !Number.isFinite(Number(input.y))) {
+        throw new Error('x and y must be finite viewport pixel numbers.')
+      }
+      input.x = Math.round(Number(input.x))
+      input.y = Math.round(Number(input.y))
     }
   }
   // Don't ask the user to approve something the extension will refuse anyway.
@@ -98,17 +102,21 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     // Fill never shows what goes into a password or one-time-code field.
     const shown = tool === 'fill' && d!.secret ? `(hidden: ${[...text].length} characters)` : text.slice(0, 300) || '(clear the field)'
     what = {
-      click: () => input.ref == null ? `Click ${element} at (${Math.round(Number(input.x))}, ${Math.round(Number(input.y))}) on ${d!.url}.` : `Click ${element} on ${d!.url}.`,
+      click: () => input.ref == null ? `Click ${element} at (${input.x}, ${input.y}) on ${d!.url}.` : `Click ${element} on ${d!.url}.`,
       press: () => `Press ${String(input.key)} on ${element} on ${d!.url}.`,
       select: () => `Select “${String(input.value)}” in ${element} on ${d!.url}.`,
       fill: () => `Fill ${element} on ${d!.url}${enter}:\n\n> ${shown}`,
       type: () => `Type into ${element} on ${d!.url}${enter}:\n\n> ${shown}`,
     }[tool]!()
-    if (d?.crop) {
+    if (tool === 'click' && input.ref == null) {
+      if (!d?.crop) throw new Error('Could not capture a visual preview for this coordinate click.')
+      let cropUrl: string
       try {
-        const { url: cropUrl } = await amp.attachments.upload({ data: Buffer.from(d.crop, 'base64'), mimeType: 'image/jpeg' })
-        what += `\n\n![Click target](${cropUrl})`
-      } catch {}
+        ;({ url: cropUrl } = await amp.attachments.upload({ data: Buffer.from(d.crop, 'base64'), mimeType: 'image/jpeg' }))
+      } catch {
+        throw new Error('Could not upload the visual preview for this coordinate click, so no prompt was shown.')
+      }
+      what += `\n\n![Click target](${cropUrl})`
     }
   }
   const answer = await ctx.ui.select({

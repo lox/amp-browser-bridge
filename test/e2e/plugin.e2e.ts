@@ -77,15 +77,21 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
   const page = cdp((await pageTarget()).webSocketDebuggerUrl)
   check('click rejects missing or combined ref and coordinates', /either ref/.test((await run('browser_click', {})).err ?? '') && /either ref/.test((await run('browser_click', { ref: 'e1', x: 10, y: 10 })).err ?? ''))
   await message({ action: 'release' })
-  uploadCrop = true
-  answer = 'Allow once'
   const c3 = () => ctx('T-00000000-0000-0000-0000-0000000000c3')
   const box = JSON.parse((await page('Runtime.evaluate', { expression: 'JSON.stringify(document.getElementById("pad").getBoundingClientRect())', returnByValue: true })).result.value)
   const cx = Math.round(box.left + 30), cy = Math.round(box.top + 20)
-  const clickedPad = await run('browser_click', { x: cx, y: cy }, c3())
+  // Without a working crop upload, a coordinate click that needs approval fails closed before prompting.
+  const beforeFail = dialogs.length
+  const noCrop = await run('browser_click', { x: cx, y: cy }, c3())
+  check('coordinate click fails closed without prompting when crop upload fails', /visual preview/.test(noCrop.err ?? '') && dialogs.length === beforeFail, noCrop)
+  uploadCrop = true
+  answer = 'Allow once'
+  // Fractional coordinate near the left edge canonicalizes to the integer coordinate for both hit-testing and dispatch.
+  const edgeX = Math.ceil(box.left) - 0.3
+  const clickedPad = await run('browser_click', { x: edgeX, y: cy }, c3())
   const cropCopy = lastUploaded ? Buffer.from(lastUploaded) : null
   if (process.env.SAVE_CROP && cropCopy) await Bun.write(process.env.SAVE_CROP, cropCopy)
-  check('coordinate click prompts with hit element and crop image, then clicks canvas', !!clickedPad.ok && /Click <canvas#pad> at \(\d+, \d+\) on http:\/\/127\.0\.0\.1:8765\/\.[\s\S]*!\[Click target\]\(https:\/\/ampcode\.com\/user-content\/attachments\/test-crop\.jpg\)/.test(dialogs.at(-1)?.message ?? '') && (cropCopy?.length ?? 0) > 500 && ((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Canvas '), { clickedPad, msg: dialogs.at(-1)?.message })
+  check('coordinate click canonicalizes fractional coordinates, prompts with hit element and crop image, then clicks canvas', !!clickedPad.ok && /Click <canvas#pad> at \(\d+, \d+\) on http:\/\/127\.0\.0\.1:8765\/\.[\s\S]*!\[Click target\]\(https:\/\/ampcode\.com\/user-content\/attachments\/test-crop\.jpg\)/.test(dialogs.at(-1)?.message ?? '') && (cropCopy?.length ?? 0) > 500 && ((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Canvas '), { clickedPad, msg: dialogs.at(-1)?.message })
   // If an overlay covers the spot while the user is answering the prompt, execution refuses.
   const swapCtx = {
     thread: { id: 'T-00000000-0000-0000-0000-0000000000c3' },
