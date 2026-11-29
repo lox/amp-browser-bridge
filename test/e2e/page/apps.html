@@ -9,16 +9,18 @@
 <div onclick="document.getElementById('out').textContent = 'Logs opened'">Open logs</div>
 <!-- An icon with no text, like a window's close button; and a role-less delegated <span> icon bar. -->
 <div class="win-close button__icon-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
-<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="sc-menu css-download" style="display:inline-block;width:16px;height:16px;background:#bbb"></span><span class="tool-pin" style="display:inline-block;width:16px;height:16px"><svg width="16" height="16"><title>Pin</title><rect width="16" height="16" fill="#999"/></svg></span></div>
+<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="sc-menu css-chevron" style="display:inline-block;width:16px;height:16px;background:#bbb"></span><span class="tool-pin" style="display:inline-block;width:16px;height:16px"><svg width="16" height="16"><title>Pin</title><rect width="16" height="16" fill="#999"/></svg></span></div>
 <script>document.getElementById('win-tools').addEventListener('click', (e) => { if (e.target.closest('.tool-help')) document.getElementById('out').textContent = 'Help opened'; if (e.target.closest('.sc-menu')) document.getElementById('out').textContent = 'Menu opened'; if (e.target.closest('.tool-pin')) document.getElementById('out').textContent = 'Pinned' })</script>
 <!-- A shared-cursor bar with focusable icon children splits too; a chip with decorative icons stays one ref. -->
 <div id="shared-bar" style="cursor:pointer"><span tabindex="0" class="bar-a" style="display:inline-block;width:16px;height:16px;background:#ccc"></span><span tabindex="0" class="bar-b" style="display:inline-block;width:16px;height:16px;background:#ddd"></span></div>
 <div id="user-chip" style="cursor:pointer" onclick="document.getElementById('out').textContent = 'Chip opened'"><img alt="Alice" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width:16px;height:16px"><span class="online-dot" style="display:inline-block;width:8px;height:8px;background:#0a0"></span></div>
-<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites, and roving-focus cells/groups. -->
+<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites (including all-letter hashes in <style data-styled / data-emotion> and BEM -sc-), and roving-focus cells/groups. -->
+<style data-styled="active">.sc-abcdef{background:#eee}</style>
+<style data-emotion="css abcdef">.css-abcdef{background:#eee}</style>
 <div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
 <div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
-<div class="Card__Icon-sc-f752c3ab-2" style="cursor:pointer;width:16px;height:16px;background:#eee"></div>
-<div class="sc-aXZVg css-1a2b3c css-abcdef svelte-abcdef" style="cursor:pointer;width:16px;height:16px;background:#eee"></div>
+<div class="Card__Icon-sc-f752c3ab-2 Card__Icon-sc-abcdef-2" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
+<div class="sc-aXZVg css-1a2b3c sc-abcdef css-abcdef" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
 <div role="application" aria-label="Control Panel" tabindex="0"><div role="group" aria-label="Logs" tabindex="0"><table><tr><td tabindex="0">Log cell 1</td><td tabindex="0">Log cell 2</td></tr></table></div></div>
 <div onclick="void 0"><div contenteditable="true">typed draft secret</div></div>
 <!-- Hidden, so not clickable, though it keeps its handler. -->
