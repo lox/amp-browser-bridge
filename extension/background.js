@@ -665,34 +665,19 @@ function isIconBox(bounds) {
   return w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4;
 }
 
-const SEMANTIC_UI_WORDS = new Set([
-  "download", "upload", "minimize", "maximize", "restore", "collapse", "expand", "delete", "remove",
-  "cancel", "submit", "search", "filter", "toggle", "refresh", "settings", "options", "button",
-  "trigger", "handle", "header", "footer", "action", "actions", "active", "disabled", "checked",
-  "selected", "primary", "secondary", "warning", "danger", "success", "avatar", "status", "spinner",
-  "loader", "dropdown", "popover", "tooltip", "dialog", "drawer", "sidebar", "toolbar", "menubar",
-  "forward", "backward", "previous", "fullscreen", "bookmark", "favorite", "archive", "preview",
-  "print", "share", "export", "import",
-]);
 const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
-const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
-const GENERATED_PREFIX = /(?:^|-)(css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/i;
-const isGeneratedClass = (t) => {
-  const bem = GENERATED_BEM_SC.exec(t);
-  if (bem) return hasHashEntropy(bem[1]);
+const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-[a-z0-9]{5,}(?:-\d+)?$/i;
+const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
+const isGeneratedClass = (t, styleSheetGenerated) => {
+  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t)) return true;
   const m = GENERATED_PREFIX.exec(t);
-  if (!m) return false;
-  const [, prefix, id] = m;
-  if (hasHashEntropy(id)) return true;
-  // Emotion/Svelte/JSX base36 hashes occasionally land on all-lowercase letters (`css-abcdef`, `svelte-abcdef`);
-  // keep semantic UI words (`css-download`, `sc-menu`, `css-close`).
-  return id.length >= 6 && /^(?:css|svelte|jsx)$/i.test(prefix) && !SEMANTIC_UI_WORDS.has(id.toLowerCase());
+  return !!m && hasHashEntropy(m[1]);
 };
 
-function cleanIconClass(cls, bounds) {
+function cleanIconClass(cls, bounds, styleSheetGenerated) {
   // Unnamed sprites only count when icon-sized: full-pane masks, cards and long scrollbars aren't icons.
   if (!isIconBox(bounds)) return "";
-  const tokens = (cls || "").trim().split(/\s+/).filter((t) => t && !isGeneratedClass(t));
+  const tokens = (cls || "").trim().split(/\s+/).filter((t) => t && !isGeneratedClass(t, styleSheetGenerated));
   return tokens.join(" ").slice(0, 60);
 }
 
@@ -741,6 +726,21 @@ async function clickables(target) {
   nodes.parentIndex.forEach((p, i) => { if (p >= 0) kids.has(p) ? kids.get(p).push(i) : kids.set(p, [i]); });
   const pseudo = new Set(nodes.pseudoType?.index || []);
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  // Classes emitted by CSS-in-JS <style data-styled / data-emotion / id^="__jsx-"> tags are generated
+  // even when a hash happens to land on all-lowercase letters (`sc-abcdef`, `css-abcdef`).
+  const styleSheetGenerated = new Set();
+  nodes.nodeName.forEach((_, i) => {
+    if (tagOf(i) !== "style") return;
+    const emotion = attr(i, "data-emotion").trim();
+    if (emotion) {
+      const [key, ...ids] = emotion.split(/\s+/);
+      for (const id of ids) if (key && id) styleSheetGenerated.add(`${key}-${id}`);
+    }
+    if (hasAttr(i, "data-styled") || hasAttr(i, "data-emotion") || attr(i, "id").startsWith("__jsx-")) {
+      const css = (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3).map((k) => str(nodes.nodeValue[k])).join(" ");
+      for (const m of css.matchAll(/\.((?:css|sc|jsx|svelte)-[a-zA-Z0-9_-]+)/g)) styleSheetGenerated.add(m[1]);
+    }
+  });
   const textCache = new Map();
   const textOf = (i) => {
     if (textCache.has(i)) return textCache.get(i);
@@ -781,9 +781,23 @@ async function clickables(target) {
     const lay = layoutMap.get(k);
     if (!isIconBox(lay?.bounds)) return false;
     if (norm(attr(k, "aria-label") || attr(k, "title")) || hasGraphicLabel(k)) return true;
-    return !norm(textOf(k)) && !!cleanIconClass(attr(k, "class"), lay.bounds);
+    return !norm(textOf(k)) && !!cleanIconClass(attr(k, "class"), lay.bounds, styleSheetGenerated);
   };
   const isClickableSet = new Set(nodes.isClickable?.index || []);
+  const tabbable = new Set();
+  nodes.attributes.forEach((_, i) => {
+    if (!layoutMap.get(i)?.visible || hiddenSubtree(i)) return;
+    const ti = attr(i, "tabindex").trim();
+    if (ti !== "" && Number(ti) >= 0) tabbable.add(nodes.backendNodeId[i]);
+  });
+  const hasActionAncestor = (i) => {
+    for (let p = i; p >= 0; p = nodes.parentIndex[p]) {
+      const t = tagOf(p);
+      if (t === "body" || t === "html") break;
+      if (isClickableSet.has(p) || tabbable.has(nodes.backendNodeId[p])) return true;
+    }
+    return false;
+  };
   const rawFound = new Set();
   for (const [i, lay] of layoutMap) {
     if (!lay.visible || hiddenSubtree(i) || /resize|move|grab/.test(lay.cursor) || tagOf(i) === "label") continue;
@@ -792,12 +806,6 @@ async function clickables(target) {
       rawFound.add(i);
     }
   }
-  const tabbable = new Set();
-  nodes.attributes.forEach((_, i) => {
-    if (!layoutMap.get(i)?.visible || hiddenSubtree(i)) return;
-    const ti = attr(i, "tabindex").trim();
-    if (ti !== "" && Number(ti) >= 0) tabbable.add(nodes.backendNodeId[i]);
-  });
   const hasChildAction = (k) =>
     isClickableSet.has(k) || tabbable.has(nodes.backendNodeId[k]) || INTERACTIVE.has(norm(attr(k, "role")).toLowerCase());
   const arePeerButtons = (items) => {
@@ -828,7 +836,11 @@ async function clickables(target) {
   }
   const hints = new Map();
   for (const i of found) {
-    hints.set(nodes.backendNodeId[i], cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds));
+    // An unnamed CSS sprite only hints an action when it (or a container above it) actually handles clicks or focus.
+    const hint = (infoOf(i).label || hasActionAncestor(i) || attr(nodes.parentIndex[i], "role") === "toolbar" || attr(nodes.parentIndex[i], "role") === "menubar")
+      ? cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds, styleSheetGenerated)
+      : "";
+    hints.set(nodes.backendNodeId[i], hint);
   }
   const index = new Map(nodes.backendNodeId.map((b, i) => [b, i]));
   const identity = (backendNodeId) => {
