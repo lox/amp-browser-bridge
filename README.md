@@ -83,10 +83,10 @@ Check **Setup and status** in the popup first. Each failing check explains how t
 | `browser_status` | Connection status, lent tab, active thread, background tabs, and handoff state |
 | `browser_open_tab`, `browser_close_tab` | Open or close a background tab for the current thread |
 | `browser_snapshot` | Accessibility tree with element refs (`e12`), including elements a page makes clickable without a role (`clickable "Network"`), such as divs with a click handler or a pointer cursor, rows and header cells of grids that listen for their clicks, and elements in the Tab order. Same-site and cross-site iframes are read too, nested under their `Iframe` with its address (ad frames are left out) |
-| `browser_screenshot` | Viewport screenshot (JPEG) |
+| `browser_screenshot` | Viewport screenshot (JPEG) and CSS viewport dimensions (`width × height`) |
 | `browser_wait_for` | Wait up to 20s for text, a URL, or an element by role and name |
 | `browser_scroll` | Scroll the page |
-| `browser_click`, `browser_type`, `browser_navigate` | Click, type, or navigate (URLs that trigger a download return `download`) |
+| `browser_click`, `browser_type`, `browser_navigate` | Click (by `ref` or hit-tested viewport `{ x, y }` with visual approval crop), type, or navigate (URLs that trigger a download return `download`) |
 | `browser_fill` | Fill a field, hiding password and one-time-code values in prompts and results |
 | `browser_press` | Press a key (`Enter`, `Escape`, `Tab`, etc.) on an element or the focused target |
 | `browser_select` | Select a `<select>` option by value or label |

@@ -100,6 +100,22 @@ check('a srcdoc frame is approved as the page around it', sd?.url === PAGE, { sd
 const sb = await call(A, 'describe', { ref: refOf(o, /button "Sandboxed button"/) })
 check('a sandboxed frame is read but no action is offered in it', /\(no origin\)/.test(o) && /sandboxed/.test(sb.error ?? ''), { sb, o })
 
+// Coordinate clicks walk into cross-site frames for site scoping and refuse sandboxed frames.
+await evaluate(page, `document.getElementById('cross').scrollIntoView({behavior: 'instant'})`)
+const crossRect = await evaluate(page, `(() => { const r = document.getElementById('cross').getBoundingClientRect(); return {left: r.left, top: r.top}; })()`)
+const innerRect = await cross(`(() => { const r = d.querySelector('button').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`)
+await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
+const crossPtX = Math.round(crossRect.left + innerRect.x), crossPtY = Math.round(crossRect.top + innerRect.y)
+const crossPtDesc = (await call(A, 'describe', { x: crossPtX, y: crossPtY })).result
+check('coordinate describe inside a cross-site frame scopes approval to that frame origin', crossPtDesc?.url === CROSS && crossPtDesc.role === 'button' && crossPtDesc.name === 'Inner button', crossPtDesc)
+const crossPtClick = await call(A, 'click', { x: crossPtX, y: crossPtY, token: crossPtDesc?.token })
+check('coordinate click lands inside a cross-site frame', crossPtClick.result?.clicked_at && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', crossPtClick)
+await evaluate(page, `document.getElementById('sandboxed').scrollIntoView({behavior: 'instant'})`)
+const sbRect = await evaluate(page, `(() => { const r = document.getElementById('sandboxed').getBoundingClientRect(); return {x: Math.round(r.left + 30), y: Math.round(r.top + 20)}; })()`)
+const sbPtDesc = await call(A, 'describe', { x: sbRect.x, y: sbRect.y })
+const sbPtClick = await call(A, 'click', { x: sbRect.x, y: sbRect.y })
+check('coordinate click into a sandboxed frame refuses both describe and click', /sandboxed/.test(sbPtDesc.error ?? '') && /sandboxed/.test(sbPtClick.error ?? ''), { sbPtDesc, sbPtClick })
+
 // A frame that loads another document makes its refs stale, even though the page didn't change.
 o = (await call(A, 'snapshot')).result.outline
 const stale = refIn(CROSS, /button "Inner button"/)

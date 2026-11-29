@@ -8,7 +8,20 @@ process.env.BROWSER_BRIDGE_KEY = await readSetupKey()
 
 const plugin = (await import('../../plugin/index')).default
 const tools = new Map<string, any>()
-await plugin({ registerTool: (t: any) => tools.set(t.name, t), logger: { log() {} }, onDispose() {}, attachments: { upload: async () => { throw new Error('offline') } } } as any)
+let uploadCrop = false
+let lastUploaded: Buffer | null = null
+await plugin({
+  registerTool: (t: any) => tools.set(t.name, t),
+  logger: { log() {} },
+  onDispose() {},
+  attachments: {
+    upload: async ({ data }: { data: Buffer }) => {
+      if (!uploadCrop) throw new Error('offline')
+      lastUploaded = Buffer.from(data)
+      return { url: 'https://ampcode.com/user-content/attachments/test-crop.jpg' }
+    },
+  },
+} as any)
 const dialogs: any[] = []
 let answer = 'Allow once'
 const ctx = (thread = 'T-00000000-0000-0000-0000-0000000000c1') => ({ thread: { id: thread }, signal: new AbortController().signal, ui: { select: async (o: any) => (dialogs.push(o), answer) }, logger: { log() {} } })
@@ -57,7 +70,42 @@ check('allow for this thread: no second dialog', dialogs.length === before + 1, 
 check('other thread still asks and is blocked by the lease', /in use by thread/.test((await run('browser_snapshot', {}, ctx('T-00000000-0000-0000-0000-0000000000c2'))).err ?? ''))
 
 const shot = (await run('browser_screenshot')).ok as any
-check('screenshot falls back to inline base64 when upload fails', shot?.[0]?.type === 'image' && shot[0].data?.length > 1000, shot?.[0]?.type)
+check('screenshot falls back to inline base64 when upload fails and reports CSS viewport size', shot?.[0]?.type === 'image' && shot[0].data?.length > 1000 && shot?.[1]?.type === 'text' && /Viewport: \d+x\d+ CSS px/.test(shot[1].text), shot?.map((b: any) => b.type))
+
+// Coordinate clicks: validate inputs, prompt with hit element + visual crop on a fresh thread, and refuse mid-approval DOM swaps.
+{
+  const page = cdp((await pageTarget()).webSocketDebuggerUrl)
+  check('click rejects missing or combined ref and coordinates', /either ref/.test((await run('browser_click', {})).err ?? '') && /either ref/.test((await run('browser_click', { ref: 'e1', x: 10, y: 10 })).err ?? ''))
+  await message({ action: 'release' })
+  uploadCrop = true
+  answer = 'Allow once'
+  const c3 = () => ctx('T-00000000-0000-0000-0000-0000000000c3')
+  const box = JSON.parse((await page('Runtime.evaluate', { expression: 'JSON.stringify(document.getElementById("pad").getBoundingClientRect())', returnByValue: true })).result.value)
+  const cx = Math.round(box.left + 30), cy = Math.round(box.top + 20)
+  const clickedPad = await run('browser_click', { x: cx, y: cy }, c3())
+  const cropCopy = lastUploaded ? Buffer.from(lastUploaded) : null
+  if (process.env.SAVE_CROP && cropCopy) await Bun.write(process.env.SAVE_CROP, cropCopy)
+  check('coordinate click prompts with hit element and crop image, then clicks canvas', !!clickedPad.ok && /Click <canvas#pad> at \(\d+, \d+\) on http:\/\/127\.0\.0\.1:8765\/\.[\s\S]*!\[Click target\]\(https:\/\/ampcode\.com\/user-content\/attachments\/test-crop\.jpg\)/.test(dialogs.at(-1)?.message ?? '') && (cropCopy?.length ?? 0) > 500 && ((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Canvas '), { clickedPad, msg: dialogs.at(-1)?.message })
+  // If an overlay covers the spot while the user is answering the prompt, execution refuses.
+  const swapCtx = {
+    thread: { id: 'T-00000000-0000-0000-0000-0000000000c3' },
+    signal: new AbortController().signal,
+    ui: {
+      select: async (o: any) => {
+        dialogs.push(o)
+        await page('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "block"' })
+        return 'Allow once'
+      },
+    },
+    logger: { log() {} },
+  }
+  const swapped = await run('browser_click', { x: cx, y: cy }, swapCtx)
+  await page('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "none"' })
+  check('coordinate click refuses when the target under (x, y) changed during approval', /changed since the click was approved/.test(swapped.err ?? '') && !((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Overlay got it'), swapped)
+  uploadCrop = false
+  await message({ action: 'release' })
+  await snapshot()
+}
 
 // Handoff through the plugin: it polls until a trusted click on Continue.
 const handoff = run('browser_handoff', { message: 'Please click Continue' })

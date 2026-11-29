@@ -500,11 +500,11 @@ async function execute(lend, tool, args, effects) {
   }
   switch (tool) {
     case "snapshot": return withChallenge(lend, await snapshot(target, lend, tab), 0);
-    case "describe": return describe(target, lend, tab, args.ref);
+    case "describe": return describe(target, lend, tab, args.ref, args.x, args.y);
     case "screenshot": return screenshot(target, lend);
     case "scroll": return scroll(target, Number(args.delta_y), effects);
     case "wait_for": return waitFor(target, lend, args);
-    case "click": return click(target, lend, args.ref, effects);
+    case "click": return click(target, lend, args.ref, args.x, args.y, args.token, effects);
     case "type": return type(target, lend, args.ref, String(args.text ?? ""), args.submit === true, effects);
     case "fill": return fill(target, lend, args.ref, String(args.value ?? ""), args.submit === true, args.secret === true, effects);
     case "press": return press(target, lend, args.ref, args.key, args.doc, args.url, args.focused, effects);
@@ -1102,9 +1102,15 @@ function isSecret() {
   return (this instanceof HTMLInputElement && this.type === "password") || ["one-time-code", "current-password", "new-password"].some((t) => tokens.includes(t));
 }
 
-async function describe(target, lend, tab, ref) {
-  // Without a ref (a key pressed on whatever has focus) the focused frame and element are what get
-  // approved, so press can refuse if focus, the frame, or the page changes meanwhile.
+async function describe(target, lend, tab, ref, x, y) {
+  if (ref != null && (x != null || y != null)) {
+    throw new Error("Pass either ref (from browser_snapshot) or finite x and y viewport coordinates (from browser_screenshot), not both.");
+  }
+  if (x != null || y != null) {
+    return pointState(target, lend, tab, x, y, true);
+  }
+  // Without a ref or coordinates (a key pressed on whatever has focus) the focused frame and element
+  // are what get approved, so press can refuse if focus, the frame, or the page changes meanwhile.
   if (!ref) return focusedState(target, lend);
   const entry = await resolveRef(target, lend, ref);
   // In a frame, its address: the user approves an action on the site it goes to.
@@ -1372,14 +1378,231 @@ function hasFocus() {
   return active === this;
 }
 
-async function click(target, lend, ref, effects) {
-  const {backendNodeId, at} = await resolveRef(target, lend, ref);
-  // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
-  const {x, y} = await uncovered(at, backendNodeId, ref);
+function inspectPointHit() {
+  for (let n = this; n; n = n.parentNode || n.host) {
+    if (n.id === "__amp_handoff") return {handoff: true};
+  }
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  if (!el) return {empty: true};
+  const elTag = (el.localName || "").toLowerCase();
+  if (elTag === "iframe" || elTag === "frame") return {unreachableFrame: true};
+  const CTRL = "button, a[href], input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  let ctrl = el;
+  for (let n = el; n; n = n.parentNode || n.host) {
+    if (n.matches?.(CTRL)) {
+      ctrl = n;
+      break;
+    }
+  }
+  const SKIP = new Set(["input", "textarea", "select", "script", "style", "noscript", "template"]);
+  const safeText = (n) => {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1) return "";
+    const ce = n.getAttribute("contenteditable");
+    if (n.getAttribute("aria-hidden") === "true" || n.hasAttribute("hidden") || (ce !== null && ce.trim().toLowerCase() !== "false")) return "";
+    const t = (n.localName || "").toLowerCase();
+    if (t === "img") return n.getAttribute("alt") || "";
+    return SKIP.has(t) ? "" : [...n.childNodes].map(safeText).join(" ");
+  };
+  const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const cTag = (ctrl.localName || "").toLowerCase();
+  const explicitRole = norm(ctrl.getAttribute("role"));
+  let role = explicitRole;
+  if (!role) {
+    if (cTag === "button" || cTag === "summary") role = "button";
+    else if (cTag === "a" && ctrl.hasAttribute("href")) role = "link";
+    else if (cTag === "select") role = "combobox";
+    else if (cTag === "textarea") role = "textbox";
+    else if (cTag === "input") {
+      const type = (ctrl.type || "text").toLowerCase();
+      role = type === "checkbox" ? "checkbox" : type === "radio" ? "radio" : ["button", "submit", "reset"].includes(type) ? "button" : "textbox";
+    } else {
+      const ce = ctrl.getAttribute("contenteditable");
+      if (ce !== null && ce.trim().toLowerCase() !== "false") role = "textbox";
+      else {
+        const id = ctrl.id ? `#${ctrl.id.slice(0, 32)}` : "";
+        const cls = !id && typeof ctrl.className === "string" && ctrl.className.trim()
+          ? `.${ctrl.className.trim().split(/\s+/).slice(0, 2).join(".").slice(0, 40)}`
+          : "";
+        role = `<${cTag}${id || cls}>`;
+      }
+    }
+  }
+  let name = norm(ctrl.getAttribute("aria-label") || ctrl.getAttribute("title"));
+  if (!name) {
+    if (["input", "textarea", "select"].includes(cTag)) {
+      if (cTag === "input" && ["button", "submit", "reset"].includes((ctrl.type || "").toLowerCase())) {
+        name = norm(ctrl.value);
+      } else {
+        name = norm(ctrl.labels?.[0] ? safeText(ctrl.labels[0]) : "") || norm(ctrl.getAttribute("placeholder"));
+      }
+    } else {
+      name = norm(safeText(ctrl));
+    }
+  }
+  name = name.slice(0, 120);
+  const identity = JSON.stringify([cTag, ctrl.id || "", norm(ctrl.getAttribute("class")).slice(0, 120), role, name]);
+  return {role, name, identity};
+}
+
+async function capturePointCrop(target, topView, x, y) {
+  try {
+    const cw = 240, ch = 160;
+    const vx = Math.max(0, Math.min(Math.max(0, Math.round(topView.clientWidth) - cw), Math.round(x - cw / 2)));
+    const vy = Math.max(0, Math.min(Math.max(0, Math.round(topView.clientHeight) - ch), Math.round(y - ch / 2)));
+    const w = Math.max(1, Math.min(cw, Math.round(topView.clientWidth) - vx));
+    const h = Math.max(1, Math.min(ch, Math.round(topView.clientHeight) - vy));
+    const {data} = await cdp(target, "Page.captureScreenshot", {
+      format: "jpeg",
+      quality: 75,
+      clip: {x: vx + topView.pageX, y: vy + topView.pageY, width: w, height: h, scale: 1},
+    });
+    if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") return data;
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes], {type: "image/jpeg"}));
+    const bw = bmp.width, bh = bmp.height;
+    const canvas = new OffscreenCanvas(bw, bh);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close?.();
+    const sx = bw / w, sy = bh / h;
+    const cx = (x - vx) * sx, cy = (y - vy) * sy;
+    const r = 10 * Math.max(sx, sy);
+    ctx.save();
+    for (const [stroke, width] of [["#ffffff", 4], ["#ef4444", 2]]) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width * Math.max(sx, sy);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.moveTo(cx - r * 1.6, cy);
+      ctx.lineTo(cx + r * 1.6, cy);
+      ctx.moveTo(cx, cy - r * 1.6);
+      ctx.lineTo(cx, cy + r * 1.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+    const out = new Uint8Array(await (await canvas.convertToBlob({type: "image/jpeg", quality: 0.82})).arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < out.length; i++) bin += String.fromCharCode(out[i]);
+    return btoa(bin);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Hit-tests viewport CSS coordinates `(rawX, rawY)` through same-site and cross-site iframes so a
+ * coordinate click is scoped to the frame origin it lands in, refuses sandboxed frames and the
+ * handoff card, and locks the hit element and scroll state between approval and execution.
+ */
+async function pointState(target, lend, tab, rawX, rawY, withCrop) {
+  if (!Number.isFinite(Number(rawX)) || !Number.isFinite(Number(rawY))) {
+    throw new Error("x and y must be finite viewport pixel numbers.");
+  }
+  const x = Number(rawX), y = Number(rawY);
+  const {frameTree} = await cdp(target, "Page.getFrameTree");
+  if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
+    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  }
+  const topMainFrameId = frameTree.frame.id;
+  const {cssVisualViewport: topView} = await cdp(target, "Page.getLayoutMetrics");
+  if (x < 0 || y < 0 || x > topView.clientWidth || y > topView.clientHeight) {
+    throw new Error(`Coordinates (${Math.round(x)}, ${Math.round(y)}) are outside the ${Math.round(topView.clientWidth)}x${Math.round(topView.clientHeight)} viewport.`);
+  }
+  const frames = await frameTargets(target);
+  let cur = target;
+  let lx = x, ly = y;
+  let hit = null, leafView = topView;
+  for (let depth = 0; ; depth++) {
+    const {cssVisualViewport: view} = cur === target ? {cssVisualViewport: topView} : await cdp(cur, "Page.getLayoutMetrics");
+    leafView = view;
+    hit = await cdp(cur, "DOM.getNodeForLocation", {
+      x: Math.round(lx + view.pageX),
+      y: Math.round(ly + view.pageY),
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: false,
+    }).catch(() => null);
+    if (!hit?.backendNodeId) throw new Error(`Nothing is at (${Math.round(x)}, ${Math.round(y)}).`);
+    const child = frames.get(`${cur.sessionId ?? ""} ${hit.backendNodeId}`);
+    if (!child) break;
+    if (depth >= FRAME_DEPTH) throw new Error("The frame at those coordinates is nested too deeply.");
+    const q = (await cdp(cur, "DOM.getBoxModel", {backendNodeId: hit.backendNodeId})).model.content;
+    const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
+    if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) {
+      throw new Error(`A CSS transform on the iframe at (${Math.round(x)}, ${Math.round(y)}) distorts coordinates.`);
+    }
+    const [w, h] = await isolated(cur, hit.backendNodeId, function () {
+      const style = getComputedStyle(this);
+      return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)];
+    });
+    if (!(w > 0 && h > 0) || !(q[2] > q[0] && q[7] > q[1])) {
+      throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) has no visible content box.`);
+    }
+    lx = (lx - q[0]) * w / (q[2] - q[0]);
+    ly = (ly - q[1]) * h / (q[7] - q[1]);
+    if (lx < 0 || ly < 0 || lx > w || ly > h) {
+      throw new Error(`Coordinates (${Math.round(x)}, ${Math.round(y)}) hit the border of a frame, not its contents.`);
+    }
+    cur = child;
+  }
+  const inChildFrame = !!cur.sessionId || !!(hit.frameId && hit.frameId !== topMainFrameId);
+  const leaf = inChildFrame ? {...cur, ...(hit.frameId && {frameId: hit.frameId})} : target;
+  let url = frameTree.frame.url;
+  let frameDoc = "";
+  if (inChildFrame) {
+    const info = await frameDocument(leaf);
+    if (info.opaque) {
+      throw new Error(`The element at (${Math.round(x)}, ${Math.round(y)}) is in a sandboxed or data: frame, which has no site for the user to approve. Ask the user to do this step.`);
+    }
+    url = info.url;
+    frameDoc = `${leaf.sessionId ?? ""}:${leaf.frameId ?? ""}:${info.loader}`;
+  }
+  const inspected = await isolated(leaf, hit.backendNodeId, inspectPointHit);
+  if (inspected?.handoff) throw new Error("The user has the tab for a handoff.");
+  if (inspected?.unreachableFrame) throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) is unreachable.`);
+  if (!inspected || inspected.empty) throw new Error(`Nothing is at (${Math.round(x)}, ${Math.round(y)}).`);
+  const token = JSON.stringify([
+    url,
+    frameTree.frame.loaderId,
+    frameDoc,
+    Math.round(topView.pageX),
+    Math.round(topView.pageY),
+    Math.round(leafView.pageX),
+    Math.round(leafView.pageY),
+    hit.backendNodeId,
+    inspected.identity,
+  ]);
+  const crop = withCrop ? await capturePointCrop(target, topView, x, y) : undefined;
+  return {role: inspected.role, name: inspected.name, url, token, ...(crop && {crop}), cross: !!cur.sessionId};
+}
+
+async function click(target, lend, ref, rawX, rawY, token, effects) {
+  const hasRef = ref != null;
+  const hasXY = rawX != null || rawY != null;
+  if (hasRef === hasXY) {
+    throw new Error("Pass either ref (from browser_snapshot) or finite x and y viewport coordinates (from browser_screenshot), not both.");
+  }
+  let x, y, cross = false;
+  if (hasXY) {
+    const tab = await chrome.tabs.get(lend.tabId);
+    const now = await pointState(target, lend, tab, rawX, rawY, false);
+    if (token != null && now.token !== token) {
+      throw new Error("The element or scroll position at those coordinates changed since the click was approved, so nothing was clicked. Take a new screenshot.");
+    }
+    x = Number(rawX);
+    y = Number(rawY);
+    cross = now.cross;
+  } else {
+    const {backendNodeId, at} = await resolveRef(target, lend, ref);
+    // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
+    ({x, y} = await uncovered(at, backendNodeId, ref));
+    cross = !!at.cross;
+  }
   // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
   // wait for the page to draw again, or the input lands on the page around the frame. A tab in
   // the background never draws, so not forever.
-  if (at.cross) {
+  if (cross) {
     await cdp(target, "Runtime.evaluate", {contextId: await world(target), awaitPromise: true,
       expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
   }
@@ -1387,7 +1610,7 @@ async function click(target, lend, ref, effects) {
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
   }
-  return {clicked: ref};
+  return hasXY ? {clicked_at: {x: Math.round(x), y: Math.round(y)}} : {clicked: ref};
 }
 
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
@@ -1679,9 +1902,10 @@ async function scroll(target, dy, effects) {
 
 async function screenshot(target, lend) {
   const doc = await documentID(target, lend);
+  const {cssVisualViewport: view} = await cdp(target, "Page.getLayoutMetrics");
   const {data} = await cdp(target, "Page.captureScreenshot", {format: "jpeg", quality: 70});
   if (await documentID(target, lend) !== doc) throw new Error("The page navigated during the screenshot. Try again.");
-  return {mime_type: "image/jpeg", data};
+  return {mime_type: "image/jpeg", data, width: Math.round(view.clientWidth), height: Math.round(view.clientHeight)};
 }
 
 // ---- Handoff ----
