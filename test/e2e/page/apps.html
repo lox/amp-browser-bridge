@@ -3,14 +3,14 @@
 <h1>Apps</h1>
 <p id="out">Nothing yet</p>
 <!-- Tiles drawn as plain divs, with one listener on their container and a pointer cursor on each. -->
-<div id="tiles"><div class="tile" data-app="Shared Folder"><i></i><span>Shared Folder</span></div><div class="tile" data-app="Network"><i></i><span>Network</span></div></div>
+<div id="tiles"><div class="tile" data-app="Shared Folder"><i></i><span>Shared Folder</span></div><div class="tile" data-app="Network"><i></i><b title="New" style="display:inline-block;width:6px;height:6px;background:#0a0"></b><span>Network</span></div></div>
 <script>document.getElementById('tiles').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) document.getElementById('out').textContent = 'Opened ' + t.dataset.app })</script>
 <!-- A div with its own handler and no pointer cursor. -->
 <div onclick="document.getElementById('out').textContent = 'Logs opened'">Open logs</div>
 <!-- An icon with no text, like a window's close button; and an AX-pruned <span> toolbar sharing cursor:pointer. -->
 <div class="win-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
-<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="tool-min" style="display:inline-block;width:16px;height:16px;background:#bbb"></span></div>
-<script>document.getElementById('win-tools').addEventListener('click', (e) => { if (e.target.classList.contains('tool-help')) document.getElementById('out').textContent = 'Help opened'; if (e.target.classList.contains('tool-min')) document.getElementById('out').textContent = 'Minimized' })</script>
+<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="sc-menu" style="display:inline-block;width:16px;height:16px;background:#bbb"></span><span class="tool-pin" style="display:inline-block;width:16px;height:16px"><svg width="16" height="16"><title>Pin</title><rect width="16" height="16" fill="#999"/></svg></span></div>
+<script>document.getElementById('win-tools').addEventListener('click', (e) => { if (e.target.closest('.tool-help')) document.getElementById('out').textContent = 'Help opened'; if (e.target.closest('.sc-menu')) document.getElementById('out').textContent = 'Menu opened'; if (e.target.closest('.tool-pin')) document.getElementById('out').textContent = 'Pinned' })</script>
 <!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprite, and roving-focus cells/groups. -->
 <div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
 <div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>

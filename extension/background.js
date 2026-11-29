@@ -659,14 +659,22 @@ function walkTree(nodes, visit) {
 
 const SKIP_TEXT = new Set(["input", "textarea", "select", "script", "style", "noscript", "template"]);
 
-function cleanIconClass(cls, bounds) {
-  if (!bounds) return "";
+function isIconBox(bounds) {
+  if (!bounds) return false;
   const [, , w, h] = bounds;
+  return w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4;
+}
+
+const GENERATED_HASH = /(?:(?:^|-)(?:css|sc|jsx|svelte)-|__[a-z0-9_-]*-)([a-z0-9]{5,})(?:-\d+)?$/i;
+const isGeneratedClass = (t) => {
+  const m = GENERATED_HASH.exec(t);
+  return !!m && /[a-z]/i.test(m[1]) && /\d/.test(m[1]);
+};
+
+function cleanIconClass(cls, bounds) {
   // Unnamed sprites only count when icon-sized: full-pane masks, cards and long scrollbars aren't icons.
-  if (!(w >= 6 && h >= 6 && w <= 64 && h <= 64 && w <= h * 4 && h <= w * 4)) return "";
-  const tokens = (cls || "").trim().split(/\s+/).filter((t) =>
-    t && !/(?:^|-)(?:css|sc|jsx|svelte)-[a-z0-9_-]+$/i.test(t) && !/__.*-[a-z0-9]{5,}(?:-\d+)?$/i.test(t)
-  );
+  if (!isIconBox(bounds)) return "";
+  const tokens = (cls || "").trim().split(/\s+/).filter((t) => t && !isGeneratedClass(t));
   return tokens.join(" ").slice(0, 60);
 }
 
@@ -743,24 +751,38 @@ async function clickables(target) {
     infoCache.set(i, res);
     return res;
   };
+  const hasGraphicLabel = (i) => {
+    if (nodes.nodeType[i] !== 1 || pseudo.has(i) || attr(i, "aria-hidden") === "true" || hasAttr(i, "hidden")) return false;
+    const tag = tagOf(i);
+    if (tag === "img" && norm(attr(i, "alt"))) return true;
+    if (tag === "svg" && (kids.get(i) || []).some((k) => tagOf(k) === "title" && norm(textOf(k)))) return true;
+    return (kids.get(i) || []).some(hasGraphicLabel);
+  };
+  const hasOwnDirectText = (i) => (kids.get(i) || []).some((k) => nodes.nodeType[k] === 3 && norm(str(nodes.nodeValue[k])));
+  const isToolbarIcon = (k) => {
+    const lay = layoutMap.get(k);
+    if (!isIconBox(lay?.bounds)) return false;
+    if (norm(attr(k, "aria-label") || attr(k, "title")) || hasGraphicLabel(k)) return true;
+    return !norm(textOf(k)) && !!cleanIconClass(attr(k, "class"), lay.bounds);
+  };
   const isClickableSet = new Set(nodes.isClickable?.index || []);
   const rawFound = new Set();
   for (const [i, lay] of layoutMap) {
     if (!lay.visible || hiddenSubtree(i) || /resize|move|grab/.test(lay.cursor) || tagOf(i) === "label") continue;
     const parentCursor = layoutMap.get(nodes.parentIndex[i])?.cursor;
-    if (isClickableSet.has(i) || (lay.cursor === "pointer" && (parentCursor !== "pointer" || !!(attr(i, "title") || attr(i, "aria-label"))))) {
+    if (isClickableSet.has(i) || (lay.cursor === "pointer" && parentCursor !== "pointer")) {
       rawFound.add(i);
     }
   }
-  // A textless toolbar with cursor:pointer or a delegated handler over 2+ icon/titled children splits
-  // into those children instead of hiding them behind one nameless bar.
+  // A toolbar with cursor:pointer or a delegated handler over 2+ icon buttons (named by title,
+  // aria-label, <svg><title>, <img alt>, or icon class) splits into those buttons instead of hiding them.
   const found = new Set();
   for (const i of rawFound) {
-    const own = infoOf(i);
-    const direct = !own.label
+    const ownAttr = norm(attr(i, "aria-label") || attr(i, "title"));
+    const direct = !ownAttr && !hasOwnDirectText(i)
       ? (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 1 && !pseudo.has(k) && layoutMap.get(k)?.visible && !hiddenSubtree(k) && tagOf(k) !== "label")
       : [];
-    if (direct.length >= 2 && direct.every((k) => infoOf(k).label || cleanIconClass(attr(k, "class"), layoutMap.get(k).bounds))) {
+    if (direct.length >= 2 && direct.every(isToolbarIcon)) {
       for (const k of direct) found.add(k);
     } else {
       found.add(i);
