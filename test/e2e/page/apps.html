@@ -14,13 +14,15 @@
 <!-- A shared-cursor bar with focusable icon children splits too; a chip with decorative icons stays one ref. -->
 <div id="shared-bar" style="cursor:pointer"><span tabindex="0" class="bar-a" style="display:inline-block;width:16px;height:16px;background:#ccc"></span><span tabindex="0" class="bar-b" style="display:inline-block;width:16px;height:16px;background:#ddd"></span></div>
 <div id="user-chip" style="cursor:pointer" onclick="document.getElementById('out').textContent = 'Chip opened'"><img alt="Alice" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width:16px;height:16px"><span class="online-dot" style="display:inline-block;width:8px;height:8px;background:#0a0"></span></div>
-<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites (including all-letter hashes in <style data-styled / data-emotion> and BEM -sc-), and roving-focus cells/groups. -->
-<style data-styled="active">.sc-abcdef{background:#eee}</style>
-<style data-emotion="css abcdef">.css-abcdef{background:#eee}</style>
+<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites (including real styled-components data-styled.gN[id="..."], data-emotion, Svelte, and BEM -sc-), while nested semantic selectors inside those style tags stay intact; plus a body-delegated cursor:pointer icon. -->
+<span class="body-delegated" style="cursor:pointer;display:inline-block;width:16px;height:16px;background:#888"></span>
+<script>document.body.addEventListener('click', (e) => { if (e.target.closest?.('.body-delegated')) document.getElementById('out').textContent = 'Body delegated' })</script>
+<style data-styled="active" data-styled-version="6.1.0">.bXyzAb .sc-menu{color:inherit}/*!sc*/data-styled.g1[id="sc-abcdef"]{content:"bXyzAb,"}/*!sc*/</style>
+<style data-emotion="css abcdef">.css-abcdef .css-chevron{background:#eee}</style>
 <div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
 <div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
 <div class="Card__Icon-sc-f752c3ab-2 Card__Icon-sc-abcdef-2" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
-<div class="sc-aXZVg css-1a2b3c sc-abcdef css-abcdef" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
+<div class="sc-aXZVg css-1a2b3c sc-abcdef css-abcdef svelte-abcdef" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
 <div role="application" aria-label="Control Panel" tabindex="0"><div role="group" aria-label="Logs" tabindex="0"><table><tr><td tabindex="0">Log cell 1</td><td tabindex="0">Log cell 2</td></tr></table></div></div>
 <div onclick="void 0"><div contenteditable="true">typed draft secret</div></div>
 <!-- Hidden, so not clickable, though it keeps its handler. -->

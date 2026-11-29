@@ -667,9 +667,10 @@ function isIconBox(bounds) {
 
 const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
 const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-[a-z0-9]{5,}(?:-\d+)?$/i;
+const GENERATED_SVELTE = /^svelte-[a-z0-9]{6,8}$/;
 const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
 const isGeneratedClass = (t, styleSheetGenerated) => {
-  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t)) return true;
+  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t) || GENERATED_SVELTE.test(t)) return true;
   const m = GENERATED_PREFIX.exec(t);
   return !!m && hasHashEntropy(m[1]);
 };
@@ -726,8 +727,8 @@ async function clickables(target) {
   nodes.parentIndex.forEach((p, i) => { if (p >= 0) kids.has(p) ? kids.get(p).push(i) : kids.set(p, [i]); });
   const pseudo = new Set(nodes.pseudoType?.index || []);
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
-  // Classes emitted by CSS-in-JS <style data-styled / data-emotion / id^="__jsx-"> tags are generated
-  // even when a hash happens to land on all-lowercase letters (`sc-abcdef`, `css-abcdef`).
+  // Exact component IDs recorded in CSS-in-JS framework metadata (never arbitrary selectors inside
+  // their rules, which can legitimately target author classes like `.css-chevron` or `.sc-menu`).
   const styleSheetGenerated = new Set();
   nodes.nodeName.forEach((_, i) => {
     if (tagOf(i) !== "style") return;
@@ -736,9 +737,13 @@ async function clickables(target) {
       const [key, ...ids] = emotion.split(/\s+/);
       for (const id of ids) if (key && id) styleSheetGenerated.add(`${key}-${id}`);
     }
-    if (hasAttr(i, "data-styled") || hasAttr(i, "data-emotion") || attr(i, "id").startsWith("__jsx-")) {
+    const styleId = attr(i, "id");
+    if (styleId.startsWith("__jsx-")) styleSheetGenerated.add(`jsx-${styleId.slice(6)}`);
+    if (hasAttr(i, "data-styled")) {
       const css = (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3).map((k) => str(nodes.nodeValue[k])).join(" ");
-      for (const m of css.matchAll(/\.((?:css|sc|jsx|svelte)-[a-zA-Z0-9_-]+)/g)) styleSheetGenerated.add(m[1]);
+      for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\]|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
+        styleSheetGenerated.add(m[1] || m[2]);
+      }
     }
   });
   const textCache = new Map();
@@ -790,14 +795,6 @@ async function clickables(target) {
     const ti = attr(i, "tabindex").trim();
     if (ti !== "" && Number(ti) >= 0) tabbable.add(nodes.backendNodeId[i]);
   });
-  const hasActionAncestor = (i) => {
-    for (let p = i; p >= 0; p = nodes.parentIndex[p]) {
-      const t = tagOf(p);
-      if (t === "body" || t === "html") break;
-      if (isClickableSet.has(p) || tabbable.has(nodes.backendNodeId[p])) return true;
-    }
-    return false;
-  };
   const rawFound = new Set();
   for (const [i, lay] of layoutMap) {
     if (!lay.visible || hiddenSubtree(i) || /resize|move|grab/.test(lay.cursor) || tagOf(i) === "label") continue;
@@ -836,11 +833,7 @@ async function clickables(target) {
   }
   const hints = new Map();
   for (const i of found) {
-    // An unnamed CSS sprite only hints an action when it (or a container above it) actually handles clicks or focus.
-    const hint = (infoOf(i).label || hasActionAncestor(i) || attr(nodes.parentIndex[i], "role") === "toolbar" || attr(nodes.parentIndex[i], "role") === "menubar")
-      ? cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds, styleSheetGenerated)
-      : "";
-    hints.set(nodes.backendNodeId[i], hint);
+    hints.set(nodes.backendNodeId[i], cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds, styleSheetGenerated));
   }
   const index = new Map(nodes.backendNodeId.map((b, i) => [b, i]));
   const identity = (backendNodeId) => {
