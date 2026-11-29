@@ -667,10 +667,9 @@ function isIconBox(bounds) {
 
 const hasHashEntropy = (id) => (/[a-z]/i.test(id) && /\d/.test(id)) || (/[a-z]/.test(id) && /[A-Z]/.test(id));
 const GENERATED_BEM_SC = /__[a-z0-9_-]*-sc-[a-z0-9]{5,}(?:-\d+)?$/i;
-const GENERATED_SVELTE = /^svelte-[a-z0-9]{6,8}$/;
-const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{5,})(?:-\d+)?$/;
+const GENERATED_PREFIX = /(?:^|-)(?:css|sc|jsx|svelte)-([a-zA-Z0-9]{4,})(?:-\d+)?$/;
 const isGeneratedClass = (t, styleSheetGenerated) => {
-  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t) || GENERATED_SVELTE.test(t)) return true;
+  if (styleSheetGenerated?.has(t) || GENERATED_BEM_SC.test(t)) return true;
   const m = GENERATED_PREFIX.exec(t);
   return !!m && hasHashEntropy(m[1]);
 };
@@ -739,10 +738,12 @@ async function clickables(target) {
     }
     const styleId = attr(i, "id");
     if (styleId.startsWith("__jsx-")) styleSheetGenerated.add(`jsx-${styleId.slice(6)}`);
+    if (/^svelte-[a-z0-9]{1,8}$/.test(styleId)) styleSheetGenerated.add(styleId);
     if (hasAttr(i, "data-styled")) {
       const css = (kids.get(i) || []).filter((k) => nodes.nodeType[k] === 3).map((k) => str(nodes.nodeValue[k])).join(" ");
-      for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\]|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
-        styleSheetGenerated.add(m[1] || m[2]);
+      for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*\})?|sc-component-id:\s*([a-zA-Z0-9_-]+)/g)) {
+        styleSheetGenerated.add(m[1] || m[3]);
+        if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) styleSheetGenerated.add(dyn.trim());
       }
     }
   });
