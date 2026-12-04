@@ -2174,8 +2174,10 @@ async function lend(tabId) {
   // Lending the same tab again keeps what the user chose for it, on the site it is on now.
   const kept = previous?.tabId === tabId ? previous : {allowActions: true, anyOrigin: false};
   // Chrome deletes a group when its last tab leaves, so remember enough to recreate it, unless
-  // that was Amp's own group: then Stop lending leaves the tab ungrouped, as yours.
-  const previousGroup = tab.groupId >= 0 && !wasAgent ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
+  // that was Amp's own group: then Stop lending leaves the tab ungrouped, as yours. A tab lent
+  // again is already in the Amp group, so it keeps the group it was first lent from.
+  const previousGroup = previous?.tabId === tabId ? previous.previousGroup
+    : tab.groupId >= 0 && !wasAgent ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
   await session.set("lend", {
     tabId, site: domain ? `${page.protocol}//${domain}` : page.origin, domain, allowActions: kept.allowActions, anyOrigin: kept.anyOrigin,
     previousGroup: previousGroup && {id: previousGroup.id, title: previousGroup.title, color: previousGroup.color, windowId: previousGroup.windowId},

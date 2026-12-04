@@ -144,4 +144,5 @@ check('trusted click on Continue finishes the handoff', finished.result?.continu
 check('badge back to ON', await badgeIs('ON'))
 await message({ action: 'stop' })
 check('stop lending clears the tab', (await api('/status', null)).tab === null)
+check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
 done()
