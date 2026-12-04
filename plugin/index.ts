@@ -31,7 +31,21 @@ async function call(client: BridgeClient, ctx: PluginToolContext, tool: string, 
 /** "Allow for this thread" answers, scoped to browser key, thread, tab kind and site. */
 const allowed = new Set<string>()
 
-async function approve(client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
+async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
+  if (tool === 'click') {
+    const hasRef = input.ref != null
+    const hasXY = input.x != null || input.y != null
+    if (hasRef === hasXY) {
+      throw new Error('Pass either ref (from browser_snapshot) or finite x and y viewport coordinates (from browser_screenshot), not both.')
+    }
+    if (hasXY) {
+      if (!Number.isFinite(Number(input.x)) || !Number.isFinite(Number(input.y))) {
+        throw new Error('x and y must be finite viewport pixel numbers.')
+      }
+      input.x = Math.round(Number(input.x))
+      input.y = Math.round(Number(input.y))
+    }
+  }
   // Don't ask the user to approve something the extension will refuse anyway.
   const { extension_connected, tab, agent_tabs, lease } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
@@ -47,7 +61,7 @@ async function approve(client: BridgeClient, ctx: PluginToolContext, tool: strin
     }
   }
   let url: URL | null = null
-  let d: { role?: string; name?: string; url: string; secret?: boolean; doc?: string; focused?: number } | null = null
+  let d: { role?: string; name?: string; url: string; secret?: boolean; doc?: string; focused?: number; token?: string; crop?: string } | null = null
   if (tool === 'navigate' || tool === 'open_tab') {
     try {
       url = new URL(String(input.url))
@@ -60,9 +74,14 @@ async function approve(client: BridgeClient, ctx: PluginToolContext, tool: strin
     }
   } else {
     // Without a ref (press on whatever has focus), describe returns only the page's URL.
-    d = await call(client, ctx, 'describe', { ref: input.ref, tab: input.tab })
+    d = await call(client, ctx, 'describe', { ref: input.ref, x: input.x, y: input.y, tab: input.tab })
     // A key for whatever has focus goes only to the page the user approved it on.
     if (tool === 'press' && !input.ref && d?.doc) Object.assign(input, { doc: d.doc, url: d.url, focused: d.focused })
+    // A coordinate click locks the hit element and scroll offsets that the user approved.
+    if (tool === 'click' && input.ref == null) {
+      if (!d?.token) throw new Error('Could not verify the target at those coordinates.')
+      input.token = d.token
+    }
     // A value the prompt hid stays hidden in the result, even if the field stops being a password.
     if (tool === 'fill' && d?.secret) input.secret = true
   }
@@ -83,12 +102,22 @@ async function approve(client: BridgeClient, ctx: PluginToolContext, tool: strin
     // Fill never shows what goes into a password or one-time-code field.
     const shown = tool === 'fill' && d!.secret ? `(hidden: ${[...text].length} characters)` : text.slice(0, 300) || '(clear the field)'
     what = {
-      click: () => `Click ${element} on ${d!.url}.`,
+      click: () => input.ref == null ? `Click ${element} at (${input.x}, ${input.y}) on ${d!.url}.` : `Click ${element} on ${d!.url}.`,
       press: () => `Press ${String(input.key)} on ${element} on ${d!.url}.`,
       select: () => `Select “${String(input.value)}” in ${element} on ${d!.url}.`,
       fill: () => `Fill ${element} on ${d!.url}${enter}:\n\n> ${shown}`,
       type: () => `Type into ${element} on ${d!.url}${enter}:\n\n> ${shown}`,
     }[tool]!()
+    if (tool === 'click' && input.ref == null) {
+      if (!d?.crop) throw new Error('Could not capture a visual preview for this coordinate click.')
+      let cropUrl: string
+      try {
+        ;({ url: cropUrl } = await amp.attachments.upload({ data: Buffer.from(d.crop, 'base64'), mimeType: 'image/jpeg' }))
+      } catch {
+        throw new Error('Could not upload the visual preview for this coordinate click, so no prompt was shown.')
+      }
+      what += `\n\n![Click target](${cropUrl})`
+    }
   }
   const answer = await ctx.ui.select({
     title: `Amp wants to ${tool} in your browser`,
@@ -130,10 +159,10 @@ const tools: { name: string; title: string; description: string; properties?: Re
   { name: 'open_tab', title: 'Open tab', description: "Open a URL in a new background tab of your own, in a collapsed Amp tab group, and return its `tab` id for the other tools. Only you can use it; it closes after 10 idle minutes. Needs the user's approval and their \"Let Amp open its own tabs\" setting. Close it with browser_close_tab when done. Like browser_navigate, it reports a bot check or block page in challenge and next.", properties: { url: { type: 'string' } }, required: ['url'] },
   { name: 'close_tab', title: 'Close tab', description: 'Close one of your own tabs.', properties: { tab }, required: ['tab'] },
   { name: 'snapshot', title: 'Read page', description: "Outline of a tab's accessibility tree, with refs (e1, e2, ...) on interactive elements for the action tools; refs expire when the page changes. Work in a loop: read the page, act with the narrowest tool, then read it again to check, since an action that returned may not have worked. If the page is a bot check or block page, the outline starts with what to do instead.", properties: { tab } },
-  { name: 'screenshot', title: 'Screenshot', description: "JPEG of a tab's viewport.", properties: { tab } },
+  { name: 'screenshot', title: 'Screenshot', description: "JPEG of a tab's viewport, plus its CSS pixel dimensions for coordinate clicks.", properties: { tab } },
   { name: 'wait_for', title: 'Wait for page', description: 'Wait until the page shows text, its URL contains url, or an element with role (and name) appears; all given conditions must hold. Fails after timeout_ms. Read the page again afterwards.', properties: { text: { type: 'string', description: 'Text on the page; case-insensitive.' }, url: { type: 'string', description: 'A substring of the URL.' }, role: { type: 'string', description: 'A role as browser_snapshot shows it, such as button or heading.' }, name: { type: 'string', description: "Part of the element's name; needs role." }, timeout_ms: { type: 'number', description: 'Default 10000, at most 20000.' }, tab } },
   { name: 'scroll', title: 'Scroll', description: 'Scroll the page by delta_y pixels (negative scrolls up).', properties: { delta_y: { type: 'number' }, tab }, required: ['delta_y'] },
-  { name: 'click', title: 'Click', description: 'Click an element by ref. The user approves each action unless they allowed this thread.', properties: { ref, tab }, required: ['ref'] },
+  { name: 'click', title: 'Click', description: 'Click an element by ref (preferred, from browser_snapshot), or at viewport CSS coordinates x and y (from browser_screenshot, for canvas or unlabelled UI). The user approves each action unless they allowed this thread.', properties: { ref, x: { type: 'number', description: 'Horizontal CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, y: { type: 'number', description: 'Vertical CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, tab } },
   { name: 'type', title: 'Type', description: "Replace a field's contents by ref; submit presses Enter afterwards. Needs the user's approval. Use browser_fill for passwords and one-time codes.", properties: { ref, text: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'text'] },
   { name: 'fill', title: 'Fill field', description: "Like browser_type, but on password and one-time-code fields the value is hidden in the approval prompt and the result. Only enter credentials the user gave you; otherwise hand off. Needs the user's approval.", properties: { ref, value: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'value'] },
   { name: 'press', title: 'Press key', description: "Press a key such as Enter, Escape, Tab or ArrowDown, optionally with Shift+, Control+, Alt+ or Meta+. With ref it focuses that element first; without, the key goes to whatever has focus. Needs the user's approval.", properties: { key: { type: 'string' }, ref, tab }, required: ['key'] },
@@ -188,15 +217,18 @@ export default async function (amp: PluginAPI) {
           return JSON.stringify(s)
         }
         if (t.name === 'handoff') return handoff(client, ctx, String(input.message ?? ''), input.tab)
-        if (MUTATING.has(t.name) || t.name === 'open_tab') await approve(client, ctx, t.name, input)
+        if (MUTATING.has(t.name) || t.name === 'open_tab') await approve(amp, client, ctx, t.name, input)
         if (ctx.signal.aborted) throw new Error('Cancelled.')
         const result = await call(client, ctx, t.name, input)
         if (t.name === 'screenshot') {
+          const meta = result.width && result.height
+            ? [{ type: 'text' as const, text: `Viewport: ${result.width}x${result.height} CSS px (use 0..${result.width}, 0..${result.height} if passing x, y to browser_click).` }]
+            : []
           try {
             const { url } = await amp.attachments.upload({ data: Buffer.from(result.data, 'base64'), mimeType: 'image/jpeg' })
-            return [{ type: 'image', mimeType: 'image/jpeg', url }]
+            return [{ type: 'image', mimeType: 'image/jpeg', url }, ...meta]
           } catch {
-            return [{ type: 'image', mimeType: 'image/jpeg', data: result.data }]
+            return [{ type: 'image', mimeType: 'image/jpeg', data: result.data }, ...meta]
           }
         }
         const advice = result.challenge ? challengeAdvice(result.challenge) : ''
