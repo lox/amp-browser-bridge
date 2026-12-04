@@ -140,10 +140,12 @@ function pickLent(lends, thread, now = Date.now()) {
 
 /**
  * Gives a thread the lent tab it named, or picks one (pickLent), and records the thread as using
- * it. Returns {tabId}, or {error} when nothing is lent or another thread is using that tab.
+ * it. Returns {tabId}, or {error} when nothing is lent or another thread is using that tab. With
+ * `still`, claims only while it holds, checked under the same lock; otherwise returns {}.
  */
-function claimLent(thread, tab) {
-  return updateLends((lends) => {
+function claimLent(thread, tab, still) {
+  return updateLends(async (lends) => {
+    if (still && !await still()) return {};
     const now = Date.now();
     const lend = tab == null ? pickLent(lends, thread, now) : lends[tab];
     if (!lend) return {error: "No tab is lent. Ask the user to open the page and click Lend this tab in the extension popup, or open a tab of your own with browser_open_tab."};
@@ -315,8 +317,10 @@ async function routeRequest(req) {
   const rec = active ?? history?.[id];
   if (rec && rec.thread !== req.thread) return jsonResponse(409, {error: "This handoff belongs to another thread."});
   // Waiting on a lent tab's handoff keeps that tab this thread's; reading how one ended doesn't.
+  // Checked again under the lock: Release ends the handoff before it clears the lease, so a poll
+  // that read the handoff just before Release can't renew the lease after it.
   if (active?.lent && (await getLends())[active.tabId]) {
-    const claimed = await claimLent(req.thread, active.tabId);
+    const claimed = await claimLent(req.thread, active.tabId, async () => Object.values(await getHandoffs()).some((h) => h.id === id));
     if (claimed.error) return jsonResponse(409, {error: claimed.error});
   }
 
