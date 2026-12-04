@@ -32,7 +32,7 @@ check('no tab opened while off', (await ev(`chrome.tabs.query({}).then(t => t.le
 // A lends the page tab (read-only); B is locked out of it, but not out of its own tabs.
 const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/'}).then(t => t[0].id)`)
 await message({ action: 'lend', tabId: lentId })
-await message({ action: 'permissions', allowActions: false, anyOrigin: false })
+await message({ action: 'permissions', tabId: lentId, allowActions: false, anyOrigin: false })
 await call(A, 'snapshot')
 await message({ action: 'agentTabs', enabled: true })
 check('status reports agent tabs enabled', (await api('/status', B)).agent_tabs?.enabled === true)
@@ -66,7 +66,7 @@ check('screenshot of a never-shown background tab', shotB?.mime_type === 'image/
 
 // Ownership and the lent tab's own limits are unchanged.
 check("A cannot use B's tab", /belongs to another thread/.test((await call(A, 'snapshot', { tab: tabB })).error ?? ''))
-check('a tab Amp did not open is refused', /not one of Amp's/.test((await call(B, 'snapshot', { tab: lentId })).error ?? ''))
+check("B cannot use A's lent tab by naming it", /in use by thread/.test((await call(B, 'snapshot', { tab: lentId })).error ?? ''))
 check('lent tab still read-only', /read-only/.test((await call(A, 'click', { ref: 'e1' })).error ?? ''))
 check('B still locked out of the lent tab', /in use by thread/.test((await call(B, 'snapshot')).error ?? ''))
 const sB = await api('/status', B), sA = await api('/status', A)
@@ -82,7 +82,7 @@ check('WAIT on the agent tab', (await ev(`chrome.action.getBadgeText({tabId: ${t
 check('WAIT shown on other tabs too', (await ev(`chrome.action.getBadgeText({})`)) === 'WAIT')
 check('lent tab shows WAIT too', (await ev(`chrome.action.getBadgeText({tabId: ${lentId}})`)) === 'WAIT')
 const st = await message({ action: 'state' })
-check('popup state names the waiting tab', st.waitingTab === tabB && st.agentTabs.tabs.length === 2, { w: st.waitingTab, n: st.agentTabs.tabs.length })
+check('popup state names the waiting tab', st.handoffs[0]?.tabId === tabB && st.agentTabs.tabs.length === 2, { w: st.handoffs, n: st.agentTabs.tabs.length })
 check("the tab is the user's during the handoff", /handoff/.test((await call(B, 'snapshot', { tab: tabB })).error ?? ''))
 check('close_tab refused during its handoff', /handoff/.test((await call(B, 'close_tab', { tab: tabB })).error ?? ''))
 check('the lent tab still works for A', !!(await call(A, 'snapshot')).result?.outline)
@@ -90,7 +90,7 @@ const popup = await openPopup(`${PAGE}/`)
 check('the popup says Amp waits in one of its tabs', (await popup.text('status')) === 'Amp is waiting for you in one of its tabs')
 check('…and marks that tab in its list', /Amp needs you/.test(await popup.text('agentTabs')))
 await shot('2-handoff-in-agent-tab')
-await popup.click('continue')
+await popup.clickText('Continue')
 check('Continue in the popup ends it', (await api(`/handoff/${h.result.handoff_id}?wait=5000`, B)).result?.continued === true)
 check('global WAIT cleared', await until(async () => (await ev(`chrome.action.getBadgeText({})`)) === ''))
 check('lent tab back to ON', (await ev(`chrome.action.getBadgeText({tabId: ${lentId}})`)) === 'ON')
@@ -120,7 +120,7 @@ check('a tab the user closed is forgotten', await until(async () => (await api('
 // A stale record (Chrome restarted without onStartup) naming one of the user's tabs: never used, never closed.
 const mine = await ev(`chrome.tabs.create({url: '${PAGE}/', active: false}).then(t => t.id)`)
 await setRecord(mine, `{thread: '${B}', lastUsed: 0, groupId: 999999}`)
-check('stale record: the user tab is refused', /not one of Amp's/.test((await call(B, 'snapshot', { tab: mine })).error ?? ''))
+check('stale record: the user tab is refused', /one of Amp's/.test((await call(B, 'snapshot', { tab: mine })).error ?? ''))
 await setRecord(mine, `{thread: '${B}', lastUsed: 0, groupId: 999999}`)
 await sweep()
 await message({ action: 'agentTabs', enabled: false })
@@ -131,13 +131,13 @@ check('stale record: forgotten', !((mine as number) in (await records())))
 // Dragging a tab out of the group makes it the user's.
 const t5 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
 await ev(`chrome.tabs.ungroup(${t5})`)
-check('dragged out of the group: refused', await until(async () => /not one of Amp's/.test((await call(B, 'snapshot', { tab: t5 })).error ?? '')))
+check('dragged out of the group: refused', await until(async () => /one of Amp's/.test((await call(B, 'snapshot', { tab: t5 })).error ?? '')))
 check('dragged out of the group: still open', await exists(t5))
 
 // Lending one of Amp's tabs makes it the user's; Stop leaves it ungrouped.
 const t6 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
 await message({ action: 'lend', tabId: t6 })
 check("a lent Amp tab is no longer Amp's", !((t6 as number) in (await records())))
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId: t6 })
 check('…and Stop leaves it ungrouped', (await ev(`chrome.tabs.get(${t6}).then(t => t.groupId)`)) === -1)
 done()

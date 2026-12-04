@@ -28,7 +28,7 @@ async function call(client: BridgeClient, ctx: PluginToolContext, tool: string, 
 
 // ---- Approval for actions that change the page ----
 
-/** "Allow for this thread" answers, scoped to browser key, thread, tab kind and site. */
+/** "Allow for this thread" answers, scoped to browser key, thread, lent tab (or the thread's own tabs) and site. */
 const allowed = new Set<string>()
 
 async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
@@ -47,18 +47,27 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     }
   }
   // Don't ask the user to approve something the extension will refuse anyway.
-  const { extension_connected, tab, agent_tabs, lease } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
+  const { extension_connected, tab: picked, tabs: lent = [], agent_tabs } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
-  const own = tool === 'open_tab' || input.tab != null
+  type Lent = { tab: number; site: string; allow_actions: boolean; used_by: string | null }
+  // A lent tab: the one named, or the one this thread gets without naming one (see browser_status).
+  const tab: Lent | undefined = tool === 'open_tab' ? undefined : input.tab == null ? picked ?? undefined : lent.find((t: Lent) => t.tab === input.tab)
+  const own = tool === 'open_tab' || (input.tab != null && !tab)
   if (own) {
-    if (!agent_tabs?.enabled) throw new Error('The user has not let Amp open its own tabs. Ask them to turn on "Let Amp open its own tabs" in the extension popup.')
-    if (input.tab != null && !agent_tabs.tabs.some((t: { tab: number }) => t.tab === input.tab)) throw new Error(`Tab ${input.tab} is not one of this thread's tabs. Open one with browser_open_tab.`)
+    if (!agent_tabs?.enabled) {
+      throw new Error(input.tab == null
+        ? 'The user has not let Amp open its own tabs. Ask them to turn on "Let Amp open its own tabs" in the extension popup.'
+        : `Tab ${input.tab} is not lent, and the user has not let Amp open its own tabs. browser_status lists the lent tabs.`)
+    }
+    if (input.tab != null && !agent_tabs.tabs.some((t: { tab: number }) => t.tab === input.tab)) throw new Error(`Tab ${input.tab} is neither lent nor one of this thread's tabs. browser_status lists them; open one with browser_open_tab.`)
   } else {
     if (!tab) throw new Error('No tab is lent. Ask the user to open the page and click Lend this tab in the extension popup, or open a tab of your own with browser_open_tab.')
-    if (!tab.allow_actions) throw new Error('This tab is lent read-only. Ask the user to turn on "Allow clicks, typing and navigation" in the extension popup.')
-    if (lease && lease.thread !== ctx.thread.id) {
-      throw new Error(`The lent tab is in use by thread ${lease.thread}. Ask the user to release it from the extension popup, or wait until it has been idle for 10 minutes.`)
+    if (!tab.allow_actions) throw new Error(`Tab ${tab.tab} is lent read-only. Ask the user to turn on "Allow clicks, typing and navigation" for it in the extension popup.`)
+    if (tab.used_by && tab.used_by !== ctx.thread.id) {
+      throw new Error(`The lent tab ${tab.tab} is in use by thread ${tab.used_by}. Ask the user to release it from the extension popup or lend you another tab, or wait until it has been idle for 10 minutes.${lent.length > 1 ? ' browser_status lists the other lent tabs; pass one as tab.' : ''}`)
     }
+    // The action goes to the tab the user approves it on, even if another thread claims a tab meanwhile.
+    input.tab = tab.tab
   }
   let url: URL | null = null
   let d: { role?: string; name?: string; url: string; secret?: boolean; doc?: string; focused?: number; token?: string; crop?: string } | null = null
@@ -85,16 +94,16 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     // A value the prompt hid stays hidden in the result, even if the field stops being a password.
     if (tool === 'fill' && d?.secret) input.secret = true
   }
-  // An allowance covers one browser key and one thread on one site.
+  // An allowance covers one browser key and one thread on one site, in one lent tab or the thread's own tabs.
   const site = url ? url.origin : new URL(d!.url).origin
-  const key = `${client.gateId} ${ctx.thread.id} ${own ? 'own' : 'lent'} ${site}`
+  const key = `${client.gateId} ${ctx.thread.id} ${own ? 'own' : `lent ${tab!.tab}`} ${site}`
   if (allowed.has(key)) return
   let what: string
   if (url) {
     what =
       tool === 'open_tab'
         ? `Open ${url.href} (site **${url.origin}**) in a new background tab.`
-        : `Open ${url.href} (site **${url.origin}**) in ${own ? `Amp's tab ${input.tab}` : `the tab lent on ${tab.site ?? tab.origin}`}.`
+        : `Open ${url.href} (site **${url.origin}**) in ${own ? `Amp's tab ${input.tab}` : `the tab lent on ${tab!.site}`}.`
   } else {
     const element = d!.role ? `${d!.role}${d!.name ? ` “${d!.name}”` : ''}` : 'the focused element'
     const enter = input.submit ? ', then press Enter' : ''
@@ -122,7 +131,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   const answer = await ctx.ui.select({
     title: `Amp wants to ${tool} in your browser`,
     message: what,
-    options: ['Allow once', `Allow on ${site} ${own ? "in this thread's own tabs" : 'in the lent tab'} for this thread`, 'Deny'],
+    options: ['Allow once', `Allow on ${site} ${own ? "in this thread's own tabs" : lent.length > 1 ? `in lent tab ${tab!.tab}` : 'in the lent tab'} for this thread`, 'Deny'],
     requireHuman: true,
   })
   if (answer?.startsWith('Allow on ')) allowed.add(key)
@@ -149,13 +158,13 @@ export function challengeAdvice(c: Challenge): string {
 // ---- Tools ----
 
 const ref = { type: 'string', description: 'Element ref such as e12 from the latest browser_snapshot of the same tab.' }
-const tab = { type: 'number', description: 'One of your own tabs, from browser_open_tab. Omit for the tab the user lent.' }
+const tab = { type: 'number', description: 'A lent tab id from browser_status, or one of your own tabs from browser_open_tab. Omit for the lent tab you are using, or else the newest lent tab no other thread is using.' }
 /** Tools that change the page: the extension refuses them on a read-only tab, and the user approves each. */
 const MUTATING = new Set(['click', 'type', 'fill', 'press', 'select', 'navigate'])
 const tools: { name: string; title: string; description: string; properties?: Record<string, object>; required?: string[]; defer?: boolean }[] = [
   // The only tool in every thread's tool list, so a thread knows what "I lent you a tab" means
   // without first searching for the deferred browser_* tools.
-  { name: 'status', title: 'Browser status', defer: false, description: "Amp Browser Bridge: the user can lend you a tab in their own Chrome through its extension. Call this first when the user says they lent (or will lend) you a tab, or asks you to use their browser, their Chrome or a site they're signed in to; don't use agent-browser or a sandbox browser for that. It reports whether their Chrome is connected, which tab is lent and whether it allows actions, which thread holds it, and how this thread's latest handoff stands (waiting, continued or ended). Call it again after a browser_handoff call fails. When it returns `next`, tell the user that step and wait for them; don't retry. The other browser_* tools (snapshot, screenshot, click, type, navigate, handoff and more) may come through tool_search." },
+  { name: 'status', title: 'Browser status', defer: false, description: "Amp Browser Bridge: the user can lend you a tab in their own Chrome through its extension. Call this first when the user says they lent (or will lend) you a tab, or asks you to use their browser, their Chrome or a site they're signed in to; don't use agent-browser or a sandbox browser for that. It reports whether their Chrome is connected, every lent tab (\`tabs\`: id, title, URL, whether it allows actions, and the thread using it, if any), the one this thread gets when it passes no \`tab\` (\`tab\`), and how this thread's latest handoff stands (waiting, continued or ended). The user may lend several tabs, one per thread: pass a tab's id as \`tab\` to pick another free one. Call it again after a browser_handoff call fails. When it returns `next`, tell the user that step and wait for them; don't retry. The other browser_* tools (snapshot, screenshot, click, type, navigate, handoff and more) may come through tool_search." },
   { name: 'open_tab', title: 'Open tab', description: "Open a URL in a new background tab of your own, in a collapsed Amp tab group, and return its `tab` id for the other tools. Only you can use it; it closes after 10 idle minutes. Needs the user's approval and their \"Let Amp open its own tabs\" setting. Close it with browser_close_tab when done. Like browser_navigate, it reports a bot check or block page in challenge and next.", properties: { url: { type: 'string' } }, required: ['url'] },
   { name: 'close_tab', title: 'Close tab', description: 'Close one of your own tabs.', properties: { tab }, required: ['tab'] },
   { name: 'snapshot', title: 'Read page', description: "Outline of a tab's accessibility tree, with refs (e1, e2, ...) on interactive elements for the action tools; refs expire when the page changes. Work in a loop: read the page, act with the narrowest tool, then read it again to check, since an action that returned may not have worked. If the page is a bot check or block page, the outline starts with what to do instead.", properties: { tab } },

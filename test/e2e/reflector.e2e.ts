@@ -23,7 +23,7 @@ const initialKey = await readSetupKey()
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 
 // Strip `amp` from PATH to match a locked-down runner service like wandi-gateway.
 const noAmpPath = (process.env.PATH ?? '')
@@ -143,5 +143,5 @@ await run('browser_click', { ref: btnRef2 }, makeCtx(A))
 check('changing BROWSER_BRIDGE_KEY asks for human approval again', approvals === 2, approvals)
 
 process.env.PATH = savedPath
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 done()

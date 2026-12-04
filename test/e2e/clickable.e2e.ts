@@ -12,7 +12,7 @@ await until(async () => (await evaluate(page, 'document.readyState')) === 'compl
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/apps.html'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/apps.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 const out = () => evaluate(page, `document.getElementById('out').textContent`)
 
 const snap = (await call(A, 'snapshot')).result

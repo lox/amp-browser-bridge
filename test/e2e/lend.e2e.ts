@@ -14,7 +14,7 @@ await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId: tabId })
 const st = await api('/status', null)
 check('a new lend allows actions, limited to its site', st.tab?.url === `${PAGE}/` && st.tab.allow_actions === true && st.tab.any_origin === false && st.tab.site === PAGE, st)
-await message({ action: 'permissions', allowActions: false, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: false, anyOrigin: false })
 
 let snap = (await call(A, 'snapshot')).result
 const button = refOf(snap, /button "Press me"/), box = refOf(snap, /textbox "Search"/)
@@ -27,7 +27,7 @@ check('snapshot hides field contents', !snap.outline.includes('"old"'), snap.out
 check('read-only refuses click', /read-only/.test((await call(A, 'click', { ref: button })).error ?? ''))
 check('lease blocks second thread', /in use by thread T-0{8}-0{4}-0{4}-0{4}-0{11}a/.test((await call(B, 'snapshot')).error ?? ''))
 
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 // Refs and the lend must survive a service worker restart, in session storage.
 await evaluate(sw, 'self.__marker = 1')
 ;({ send: sw } = await restartWorker())
@@ -104,18 +104,18 @@ check('stale ref refused after navigation', /changed|Unknown ref/.test((await ca
 check('an IP address is limited to its exact origin', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'http://127.0.0.1:8766/' })).error ?? ''))
 // A site is a registrable domain (by Chrome's public suffix list): *.localhost resolves to this machine.
 {
-  await message({ action: 'permissions', allowActions: true, anyOrigin: true })
+  await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: true })
   await call(A, 'navigate', { url: 'http://www.bridge.localhost:8765/' })
   await message({ action: 'lend', tabId })
   const re = (await api('/status', null)).tab
   check('re-lending the same tab moves the site and keeps the permissions', re?.site === 'http://bridge.localhost' && re.allow_actions === true && re.any_origin === true, re)
-  await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+  await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
   check('a subdomain is on the lent site', (await call(A, 'navigate', { url: 'http://app.bridge.localhost:8765/other.html' })).result?.url === 'http://app.bridge.localhost:8765/other.html')
   check('the subdomain can be read', !!(await call(A, 'snapshot')).result)
   check('the bare domain is on the lent site', (await call(A, 'navigate', { url: 'http://bridge.localhost:8765/' })).result?.url === 'http://bridge.localhost:8765/')
   check('another domain is not', /limited to http:\/\/bridge.localhost/.test((await call(A, 'navigate', { url: 'http://notbridge.localhost:8765/' })).error ?? ''))
   check('nor is the same domain over another scheme', /limited to/.test((await call(A, 'navigate', { url: 'https://www.bridge.localhost:8765/' })).error ?? ''))
-  await message({ action: 'permissions', allowActions: true, anyOrigin: true })
+  await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: true })
 }
 await call(A, 'navigate', { url: `${PAGE}/` })
 await message({ action: 'lend', tabId })
@@ -142,7 +142,7 @@ await trustedClick(page, r.left + 30, r.bottom - 26)
 const finished = await api(`/handoff/${id}?wait=3000`, A)
 check('trusted click on Continue finishes the handoff', finished.result?.continued === true, finished)
 check('badge back to ON', await badgeIs('ON'))
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 check('stop lending clears the tab', (await api('/status', null)).tab === null)
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
 done()

@@ -13,7 +13,7 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t =
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 const results: string[] = []
 const agent = async (tool: string, args: object = {}) => {
   const r = await call(A, tool, args)
@@ -47,5 +47,5 @@ snap = (await agent('snapshot')).result
 check('the agent carries on, signed in', /Signed in as lox/.test(snap?.outline ?? ''), snap?.outline)
 await agent('screenshot')
 check('no result the agent got contains the password', !results.some((r) => r.includes(PASSWORD) || r.includes(Buffer.from(PASSWORD).toString('base64'))))
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 done()

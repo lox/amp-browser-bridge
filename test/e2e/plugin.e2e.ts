@@ -40,12 +40,12 @@ const ref = (re: RegExp, s: string) => s.split('\n').find((l) => re.test(l))?.ma
 
 check('extension connects through the reflector', await until(async () => JSON.parse((await run('browser_status')).ok ?? '{}').extension_connected))
 const lend = (tabId: number) => message({ action: 'lend', tabId })
-const permissions = (allowActions: boolean, anyOrigin: boolean) => message({ action: 'permissions', allowActions, anyOrigin })
+const permissions = (allowActions: boolean, anyOrigin: boolean) => message({ action: 'permissions', tabId, allowActions, anyOrigin })
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await lend(tabId)
-await message({ action: 'release' })
+await message({ action: 'release', tabId })
 await permissions(false, false)
 
 const status = JSON.parse((await run('browser_status')).ok)
@@ -77,7 +77,7 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
 {
   const page = cdp((await pageTarget()).webSocketDebuggerUrl)
   check('click rejects missing or combined ref and coordinates', /either ref/.test((await run('browser_click', {})).err ?? '') && /either ref/.test((await run('browser_click', { ref: 'e1', x: 10, y: 10 })).err ?? ''))
-  await message({ action: 'release' })
+  await message({ action: 'release', tabId })
   const c3 = () => ctx('T-00000000-0000-0000-0000-0000000000c3')
   const box = JSON.parse((await page('Runtime.evaluate', { expression: 'JSON.stringify(document.getElementById("pad").getBoundingClientRect())', returnByValue: true })).result.value)
   const cx = Math.round(box.left + 30), cy = Math.round(box.top + 20)
@@ -110,7 +110,7 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
   await page('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "none"' })
   check('coordinate click refuses when the target under (x, y) changed during approval', /changed since the click was approved/.test(swapped.err ?? '') && !((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Overlay got it'), swapped)
   uploadCrop = false
-  await message({ action: 'release' })
+  await message({ action: 'release', tabId })
   await snapshot()
 }
 
@@ -149,5 +149,5 @@ await lend(tabId)
 await permissions(true, false)
 await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })
 check('allowance on one site does not cover another', dialogs.length === n0 + 2, dialogs.length - n0)
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 done()

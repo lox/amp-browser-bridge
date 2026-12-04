@@ -13,7 +13,7 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/long.html'}).
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/long.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 const value = (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).value`)
 const scrollY = () => evaluate(page, 'scrollY')
 

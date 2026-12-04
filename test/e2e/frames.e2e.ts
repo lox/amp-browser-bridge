@@ -13,7 +13,7 @@ await until(async () => (await evaluate(page, 'document.readyState')) === 'compl
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/frames.html'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/frames.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 
 // The test reads each frame's state through the page's own CDP session: same-site frames by
 // contentDocument, the cross-site one through its own target.
