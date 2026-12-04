@@ -925,60 +925,109 @@ function isSecret() {
 }
 
 async function describe(target, lend, tab, ref) {
-  // Without a ref (a key pressed on whatever has focus) the page is all there is to describe; its
-  // document ID lets press refuse a key approved for a page that has since navigated.
-  if (!ref) {
-    // URL and document ID from one read, so the site approved is the page the key goes to.
-    const {frameTree} = await cdp(target, "Page.getFrameTree");
-    if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
-      throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
-    }
-    return {url: frameTree.frame.url, doc: frameTree.frame.loaderId, focused: await focusedNode(target, frameTree)};
-  }
+  // Without a ref (a key pressed on whatever has focus) the focused frame and element are what get
+  // approved, so press can refuse if focus, the frame, or the page changes meanwhile.
+  if (!ref) return focusedState(target, lend);
   const entry = await resolveRef(target, lend, ref);
   // In a frame, its address: the user approves an action on the site it goes to.
   return {ref, role: entry.label === undefined ? entry.role : "clickable", name: entry.label ?? entry.name, url: entry.frame?.url ?? tab.url, secret: await isolated(entry.at, entry.backendNodeId, isSecret)};
 }
 
+function hitMatchesPrimary(h) {
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
+  const label = h.closest?.("label");
+  if (label?.control !== this) return false;
+  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
+    if (n !== this && n.matches?.(NESTED)) return false;
+  }
+  return true;
+}
+
+function hitMatchesFallback(h) {
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n === this) return true;
+    if (n.matches?.(NESTED)) return false;
+  }
+  const label = h.closest?.("label");
+  if (label?.control !== this) return false;
+  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
+    if (n !== this && n.matches?.(NESTED)) return false;
+  }
+  return true;
+}
+
+async function describeNodeBrief(frame, backendNodeId) {
+  if (!backendNodeId) return "";
+  return await isolated(frame, backendNodeId, function () {
+    const el = this.nodeType === 1 ? this : this.parentElement;
+    if (!el) return "";
+    const tag = el.tagName.toLowerCase();
+    const role = el.getAttribute("role");
+    const id = el.id ? `#${el.id.slice(0, 32)}` : "";
+    const cls = !id && typeof el.className === "string" && el.className.trim()
+      ? `.${el.className.trim().split(/\s+/).slice(0, 2).join(".").slice(0, 40)}`
+      : "";
+    const label = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `<${tag}${id || cls}${role ? ` role="${role.slice(0, 24)}"` : ""}${label ? ` "${label}"` : ""}>`;
+  }).catch(() => "");
+}
+
+/** Candidate viewport points inside `node`: true quad centres (`primary: true`), then visible-clipped fallbacks. */
+async function candidatePoints(target, node, view) {
+  let {quads} = await cdp(target, "DOM.getContentQuads", {backendNodeId: node}).catch(() => ({quads: []}));
+  if (!quads?.length) {
+    const model = await cdp(target, "DOM.getBoxModel", {backendNodeId: node}).then((r) => r.model, () => null);
+    quads = model?.content ? [model.content] : [];
+  }
+  const pts = [];
+  const push = (x, y, primary) => {
+    if (Number.isFinite(x) && Number.isFinite(y) && !pts.some((p) => Math.hypot(p.x - x, p.y - y) < 1)) pts.push({x, y, primary});
+  };
+  for (const q of quads) {
+    if (!q || q.length < 8) continue;
+    const cx = (q[0] + q[2] + q[4] + q[6]) / 4;
+    const cy = (q[1] + q[3] + q[5] + q[7]) / 4;
+    const minX = Math.min(q[0], q[2], q[4], q[6]), maxX = Math.max(q[0], q[2], q[4], q[6]);
+    const minY = Math.min(q[1], q[3], q[5], q[7]), maxY = Math.max(q[1], q[3], q[5], q[7]);
+    const l = Math.max(0, minX), r = Math.min(view.clientWidth, maxX);
+    const t = Math.max(0, minY), b = Math.min(view.clientHeight, maxY);
+    if (r > l && b > t) {
+      if (cx >= l && cx <= r && cy >= t && cy <= b) push(cx, cy, true);
+      push((l + r) / 2, (t + b) / 2, false);
+      if (r - l >= 8 && b - t >= 8) {
+        for (const [fx, fy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+          push(l + (r - l) * fx, t + (b - t) * fy, false);
+        }
+      }
+    } else if (maxX > minX && maxY > minY) {
+      push(cx, cy, true);
+    }
+  }
+  return pts;
+}
+
 /**
- * Scrolls a node into view and returns its centre. Input lands on whatever is on top there, so
- * refuse unless that is the node itself (or something inside it): an overlay never receives an
- * action approved for something else, and nothing acts on an element the user can't see.
+ * Scrolls a node into view and returns an uncovered point in it, retrying briefly so closing dialogs
+ * or transitions can finish. Refuses unless what is on top is the node itself (or its plain label),
+ * naming the covering element so the agent knows what is in the way.
  */
 async function uncovered(target, backendNodeId, ref) {
-  // What's on top at the centre of `node` counts when it is the element, or a plain part of one of
-  // its labels: the browser forwards a label's click to its control, but not a link's inside it.
-  const onTop = async (node) => {
-    await cdp(target, "DOM.scrollIntoViewIfNeeded", {backendNodeId: node});
-    const {model} = await cdp(target, "DOM.getBoxModel", {backendNodeId: node});
-    const q = model.content;
-    const x = (q[0] + q[2] + q[4] + q[6]) / 4;
-    const y = (q[1] + q[3] + q[5] + q[7]) / 4;
-    // The box is relative to the visual viewport, but getNodeForLocation takes document coordinates:
-    // add where that viewport is, or on a scrolled or pinch-zoomed page the check looks elsewhere.
-    const {cssVisualViewport: view} = await cdp(target, "Page.getLayoutMetrics");
-    const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false});
-    // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-    const ok = await isolated(target, backendNodeId, function (h) {
-      for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
-      const label = h.closest?.("label");
-      const control = h.closest?.("a[href], button, input, select, textarea, [tabindex]");
-      return label?.control === this && !(control && label.contains(control));
-    }, {node: hit.backendNodeId}).catch(() => false);
-    return ok && await outward(target, x, y);
-  };
+  let blocker = "";
   // A frame in another process measures from its own corner, where its <iframe> is in the page
   // around it; that <iframe> must be on top there too, or the input lands on whatever covers it.
-  const outward = async (frame, x, y) => {
+  const outward = async (frame, x, y, recordBlocker) => {
     for (; frame.cross; frame = frame.cross.parent) {
       const {owner, parent} = frame.cross;
       // The frame's own pixels map onto its <iframe>'s content box, which CSS may have scaled.
-      // Scale along with it; a rotated or skewed one has no simple mapping, so refuse it.
+      // Scale along with it; a rotated, skewed or perspective-tilted one has no simple mapping.
       const q = (await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner})).model.content;
-      // Corners clockwise from top left: each edge must stay level or upright (a perspective transform
-      // can keep two edges straight and still make a trapezoid).
       const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
-      if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) return false;
+      if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) {
+        if (recordBlocker && !blocker) blocker = `A CSS transform on its iframe covers or distorts ${ref}`;
+        return false;
+      }
       const [w, h] = await isolated(parent, owner, function () {
         const style = getComputedStyle(this);
         return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
@@ -988,20 +1037,49 @@ async function uncovered(target, backendNodeId, ref) {
       x = q[0] + x * (q[2] - q[0]) / w;
       y = q[1] + y * (q[7] - q[1]) / h;
       const {cssVisualViewport: view} = await cdp(parent, "Page.getLayoutMetrics");
-      const hit = await cdp(parent, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false});
-      if (hit.backendNodeId !== owner) return false;
+      const hit = await cdp(parent, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
+      if (hit?.backendNodeId !== owner) {
+        if (recordBlocker && !blocker) {
+          const who = await describeNodeBrief(parent, hit?.backendNodeId);
+          blocker = `${who || "Something else"} covers ${ref} at (${Math.round(x)}, ${Math.round(y)}) (a dialog or banner?)`;
+        }
+        return false;
+      }
     }
     // The hit test reads the whole page, but input only reaches what's in the window.
     const {cssVisualViewport: view} = await cdp(frame, "Page.getLayoutMetrics");
-    if (x < 0 || y < 0 || x > view.clientWidth || y > view.clientHeight) return false;
-    // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
-    // wait for the page to draw again, or the input lands on the page around the frame. A tab in
-    // the background never draws, so not forever.
-    if (target.cross) {
-      await cdp(frame, "Runtime.evaluate", {contextId: await world(frame), awaitPromise: true,
-        expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
+    if (x < 0 || y < 0 || x > view.clientWidth || y > view.clientHeight) {
+      if (recordBlocker && !blocker) blocker = `${ref} is outside the viewport (something covers or clips it)`;
+      return false;
     }
     return {x, y};
+  };
+  const onTop = async (node, recordBlocker) => {
+    await cdp(target, "DOM.scrollIntoViewIfNeeded", {backendNodeId: node});
+    // The box is relative to the visual viewport, but getNodeForLocation takes document coordinates:
+    // add where that viewport is, or on a scrolled or pinch-zoomed page the check looks elsewhere.
+    const {cssVisualViewport: view} = await cdp(target, "Page.getLayoutMetrics");
+    const points = await candidatePoints(target, node, view);
+    if (!points.length) {
+      if (recordBlocker && !blocker) blocker = `Nothing visible is at ${ref} (something covers or hides it)`;
+      return false;
+    }
+    for (const {x, y, primary} of points) {
+      const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
+      if (!hit?.backendNodeId) continue;
+      // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
+      const ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      if (!ok) {
+        if (recordBlocker && !blocker) {
+          const who = await describeNodeBrief(target, hit.backendNodeId);
+          blocker = `${who || "Something else"} covers ${ref} at (${Math.round(x)}, ${Math.round(y)}) (a dialog or banner?)`;
+        }
+        continue;
+      }
+      const mapped = await outward(target, x, y, recordBlocker);
+      if (mapped) return mapped;
+    }
+    return false;
   };
   // Scrolling inside a frame in another process scrolls the page around it later, after this has
   // measured: so bring each <iframe> into view in its own page first, outermost first.
@@ -1010,17 +1088,28 @@ async function uncovered(target, backendNodeId, ref) {
     await reveal(frame.cross.parent);
     await cdp(frame.cross.parent, "DOM.scrollIntoViewIfNeeded", {backendNodeId: frame.cross.owner});
   };
-  await reveal(target);
-  const at = await onTop(backendNodeId);
-  if (at) return at;
-  // Custom checkboxes and radios often draw a picture of the box over the real one, which nothing
-  // can tell apart from an overlay. Their label is the other place a person clicks them.
-  for (const label of await labelsOf(target, backendNodeId)) {
-    const at = await onTop(label).catch(() => false);
+  let labels = null;
+  for (let attempt = 0; attempt <= HIT_RETRIES; attempt++) {
+    if (attempt > 0) {
+      blocker = "";
+      await sleep(HIT_RETRY_MS);
+    }
+    await reveal(target);
+    const at = await onTop(backendNodeId, true);
     if (at) return at;
+    // Custom checkboxes and radios often draw a picture of the box over the real one, which nothing
+    // can tell apart from an overlay. Their label is the other place a person clicks them.
+    labels ??= await labelsOf(target, backendNodeId);
+    for (const label of labels) {
+      const viaLabel = await onTop(label, false).catch(() => false);
+      if (viaLabel) return viaLabel;
+    }
   }
-  throw new Error(`Something else covers ${ref} (a dialog or banner?). Take a new snapshot.`);
+  throw new Error(`${blocker || `Something else covers ${ref} (a dialog or banner?)`}. Take a new snapshot.`);
 }
+
+const HIT_RETRIES = 3;
+const HIT_RETRY_MS = 120;
 
 /** Backend node IDs of a checkbox's or radio button's labels, read in an isolated world; none for other elements. */
 async function labelsOf(target, backendNodeId) {
@@ -1035,12 +1124,68 @@ async function labelsOf(target, backendNodeId) {
   return ids;
 }
 
-/** The backend node ID of the element with focus (inside shadow roots too), read in an isolated world. */
-async function focusedNode(target, frameTree) {
-  const {executionContextId} = await cdp(target, "Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "amp-browser-bridge"});
-  const {result} = await cdp(target, "Runtime.evaluate", {contextId: executionContextId, expression: "(() => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; })()"});
-  if (!result.objectId) return 0;
-  return (await cdp(target, "DOM.describeNode", {objectId: result.objectId})).node.backendNodeId;
+/** Deepest activeElement in `cur`, piercing both open and closed shadow roots via CDP. */
+async function activeNodeInFrame(cur) {
+  const executionContextId = await world(cur);
+  let rootObjectId = null;
+  let last = null;
+  for (let i = 0; i < 16; i++) {
+    const {result} = rootObjectId
+      ? await cdp(cur, "Runtime.callFunctionOn", {
+          objectId: rootObjectId,
+          functionDeclaration: "function () { let a = this.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; }",
+        })
+      : await cdp(cur, "Runtime.evaluate", {
+          contextId: executionContextId,
+          expression: "(() => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; })()",
+        });
+    if (!result.objectId) break;
+    const {node} = await cdp(cur, "DOM.describeNode", {objectId: result.objectId, depth: 0, pierce: true});
+    last = node;
+    const closedShadow = node.shadowRoots?.[0];
+    if (!closedShadow) break;
+    rootObjectId = (await cdp(cur, "DOM.resolveNode", {backendNodeId: closedShadow.backendNodeId, executionContextId})).object.objectId;
+  }
+  return last;
+}
+
+/**
+ * The frame and element that currently hold keyboard focus, walking into same-site and cross-site
+ * iframes (and shadow roots) so a key press without a ref is approved for the site that receives it.
+ */
+async function focusedState(target, lend) {
+  const {frameTree} = await cdp(target, "Page.getFrameTree");
+  if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
+    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  }
+  const frames = await frameTargets(target);
+  let cur = target;
+  let focused = 0;
+  for (let depth = 0; ; depth++) {
+    const node = await activeNodeInFrame(cur);
+    if (!node) {
+      focused = 0;
+      break;
+    }
+    const child = frames.get(`${cur.sessionId ?? ""} ${node.backendNodeId}`);
+    if (!child) {
+      if (node.nodeName === "IFRAME" || node.nodeName === "FRAME") {
+        throw new Error("Focus is in an unreachable frame, so no key was pressed. Ask the user to do this step.");
+      }
+      focused = node.backendNodeId;
+      break;
+    }
+    if (depth >= FRAME_DEPTH) {
+      throw new Error("Focus is nested too deeply in frames, so no key was pressed. Ask the user to do this step.");
+    }
+    cur = child;
+  }
+  if (cur === target) return {url: frameTree.frame.url, doc: frameTree.frame.loaderId, focused};
+  const info = await frameDocument(cur);
+  if (info.opaque) {
+    throw new Error("Focus is in a sandboxed or data: frame, which has no site for the user to approve. Ask the user to do this step.");
+  }
+  return {url: info.url, doc: `${frameTree.frame.loaderId} ${cur.sessionId ?? ""} ${cur.frameId ?? ""} ${info.loader}`, focused};
 }
 
 function hasFocus() {
@@ -1053,6 +1198,13 @@ async function click(target, lend, ref, effects) {
   const {backendNodeId, at} = await resolveRef(target, lend, ref);
   // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
   const {x, y} = await uncovered(at, backendNodeId, ref);
+  // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
+  // wait for the page to draw again, or the input lands on the page around the frame. A tab in
+  // the background never draws, so not forever.
+  if (at.cross) {
+    await cdp(target, "Runtime.evaluate", {contextId: await world(target), awaitPromise: true,
+      expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
+  }
   effects.sent = true;
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
@@ -1154,11 +1306,13 @@ async function sendKey(target, event) {
 
 async function press(target, lend, ref, key, doc, url, focused, effects) {
   const event = parseKey(key);
-  if (!ref && doc != null) {
-    // Document and URL from one read: an in-page route change keeps the document but not the URL.
-    // And the same element must still have focus: a dialog may have taken it while the user decided.
-    const {frameTree} = await cdp(target, "Page.getFrameTree");
-    if (frameTree.frame.loaderId !== doc || frameTree.frame.url !== url || await focusedNode(target, frameTree) !== focused) throw new Error("The page changed since this key press was approved, so no key was pressed. Take a new snapshot.");
+  if (!ref) {
+    // Re-check the focused frame and element: a dialog or cross-site frame may have taken focus
+    // while the user decided, and sandboxed frames have no site to approve.
+    const now = await focusedState(target, lend);
+    if (doc != null && (now.doc !== doc || now.url !== url || now.focused !== focused)) {
+      throw new Error("The page changed since this key press was approved, so no key was pressed. Take a new snapshot.");
+    }
   }
   if (ref) {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);

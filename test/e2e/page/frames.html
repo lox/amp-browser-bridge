@@ -6,8 +6,10 @@
 <!-- Another site, so a process of its own; below the fold, so acting in it scrolls first. Its
      address carries a token, which must not reach the agent. -->
 <div style="height:1500px"></div>
-<iframe id="cross" src="http://localhost:8765/frame-inner.html?token=s3cret#frag" style="width:400px;height:220px;transform-origin:0 0"></iframe>
+<div id="cross-stage" style="perspective:400px;perspective-origin:0 0">
+<iframe id="cross" src="http://localhost:8765/frame-inner.html?token=s3cret#frag" style="width:400px;height:220px;border:0;display:block;transform-origin:0 0"></iframe>
+</div>
 <!-- A srcdoc frame takes this page's origin; a sandboxed one has none. -->
 <iframe id="srcdoc" srcdoc="<button>Srcdoc button</button>" style="height:60px"></iframe>
-<iframe id="sandboxed" sandbox srcdoc="<button>Sandboxed button</button>" style="height:60px"></iframe>
+<iframe id="sandboxed" sandbox="allow-scripts" srcdoc="<button id='sb' onkeydown='this.textContent=1'>Sandboxed button</button>" style="height:60px"></iframe>
 <div id="overlay" style="position:fixed;inset:0;z-index:1;display:none" onclick="document.title = 'Overlay got it'"></div>
