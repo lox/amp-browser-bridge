@@ -80,7 +80,11 @@ check("unticking one row's box makes only that tab read-only", await until(async
   return tabs.find((t: any) => t.tab === first)?.allow_actions === false && tabs.find((t: any) => t.tab === second)?.allow_actions === true
 }))
 await popup.clickQuery(row(first, 'allowActions'))
+const waiting = (await call(A, 'handoff', { message: 'A: waiting when released' })).result?.handoff_id
+await popup.close()
+popup = await openPopup(FIRST)
 await popup.clickQuery(row(second, 'release'))
+check('Release ends the handoff waiting on that tab', /released the tab/.test((await api(`/handoff/${waiting}?wait=3000`, A)).error ?? ''))
 check("Release frees A's tab and leaves B's", await until(async () => {
   const tabs = (await api('/status', null)).tabs
   return tabs.find((t: any) => t.tab === second)?.used_by === null && tabs.find((t: any) => t.tab === first)?.used_by === B

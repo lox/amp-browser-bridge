@@ -311,11 +311,12 @@ async function routeRequest(req) {
 
   const [, id, cancel] = handoffRoute;
   const {handoffs, handoffHistory: history} = await chrome.storage.session.get(["handoffs", "handoffHistory"]);
-  const rec = Object.values(handoffs ?? {}).find((h) => h.id === id) ?? history?.[id];
+  const active = Object.values(handoffs ?? {}).find((h) => h.id === id);
+  const rec = active ?? history?.[id];
   if (rec && rec.thread !== req.thread) return jsonResponse(409, {error: "This handoff belongs to another thread."});
-  // Waiting on a lent tab's handoff keeps that tab this thread's.
-  if (rec?.lent && (await getLends())[rec.tabId]) {
-    const claimed = await claimLent(req.thread, rec.tabId);
+  // Waiting on a lent tab's handoff keeps that tab this thread's; reading how one ended doesn't.
+  if (active?.lent && (await getLends())[active.tabId]) {
+    const claimed = await claimLent(req.thread, active.tabId);
     if (claimed.error) return jsonResponse(409, {error: claimed.error});
   }
 
@@ -2266,6 +2267,9 @@ async function setPermissions(tabId, changes) {
 
 /** The popup's Release: the tab stays lent, and the next thread that asks gets it. */
 async function release(tabId) {
+  // A waiting handoff would take the tab back for its thread on its next poll; end it first.
+  const handoff = (await getHandoffs())[tabId];
+  if (handoff) await finishHandoff(handoff.id, {error: "The user released the tab to other threads."});
   await updateLends((lends) => {
     if (lends[tabId]) lends[tabId].lease = null;
   });
