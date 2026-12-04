@@ -12,7 +12,7 @@ function render(s) {
   if (s.lend) {
     $("allowActions").checked = s.lend.allowActions;
     $("anyOrigin").checked = s.lend.anyOrigin;
-    $("origin").textContent = s.lend.origin;
+    $("origin").textContent = s.lend.site;
   }
   $("agent").classList.remove("hidden");
   $("allowAgentTabs").checked = !!s.agentTabs?.enabled;

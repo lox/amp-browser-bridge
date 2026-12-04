@@ -46,6 +46,7 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t =
 await showTab(`${PAGE}/`)
 await lend(tabId)
 await message({ action: 'release' })
+await permissions(false, false)
 
 const status = JSON.parse((await run('browser_status')).ok)
 check('status: connected, lent read-only', status.extension_connected && status.tab?.allow_actions === false, status)
