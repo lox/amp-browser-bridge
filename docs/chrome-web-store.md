@@ -21,9 +21,8 @@ the listing. When this file or `store/` changes, update the dashboard by hand:
 Expect a longer review than usual: `debugger` with all-sites host access gets a manual look, and
 the reviewer may write with questions. The justifications below are the answers.
 
-Once a version that works with the current plugin is published, point the README's install step at
-the listing, and tell people on the unpacked build how to move, using
-[Moving to the store's ID](#moving-to-the-stores-id).
+The README installs from the store. Its troubleshooting section tells people on the unpacked build
+how to move to the store build.
 
 ## Automating releases
 
@@ -64,10 +63,8 @@ The store assigns its own ID (`STORE_ID` in `plugin/extension-id.ts`), whereas u
 The plugin doesn't check the extension ID, so both builds work the same way; each install makes its
 own setup key.
 
-**Moving an existing unpacked install to the store build:**
-
-1. Install from the Chrome Web Store and remove the unpacked build in `chrome://extensions`.
-2. On the setup page that opens, click **Copy setup key**, then update your personal `BROWSER_BRIDGE_KEY` secret in Amp.
+To move an existing unpacked install to the store build, see the README's
+[troubleshooting](../README.md#troubleshooting).
 
 ## Store listing
 
