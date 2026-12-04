@@ -32,6 +32,7 @@ check('no tab opened while off', (await ev(`chrome.tabs.query({}).then(t => t.le
 // A lends the page tab (read-only); B is locked out of it, but not out of its own tabs.
 const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/'}).then(t => t[0].id)`)
 await message({ action: 'lend', tabId: lentId })
+await message({ action: 'permissions', allowActions: false, anyOrigin: false })
 await call(A, 'snapshot')
 await message({ action: 'agentTabs', enabled: true })
 check('status reports agent tabs enabled', (await api('/status', B)).agent_tabs?.enabled === true)

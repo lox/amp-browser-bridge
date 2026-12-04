@@ -14,7 +14,7 @@ Heavily inspired by [OpenCode Browse](https://opencode.ai/product/browse).
 ## Why it's safe
 
 - Amp can only see the tab you lend (or background tabs it opens, if you turn that on). It can't read your other tabs, cookies, or history.
-- Lent tabs start read-only and locked to their current site until you allow actions or other sites in the popup.
+- Lent tabs are locked to their current site (its subdomains included) until you allow other sites in the popup. Amp asks before each click, keystroke, or navigation, and you can make a tab read-only.
 - During a handoff, Amp can't see or touch the tab until you click **Continue**.
 - Traffic between Amp and Chrome is **end-to-end encrypted with forward secrecy**. The stateless reflector (`relay/`) sees only ciphertext and a pseudonymous routing hash — never URLs, snapshots, screenshots, passwords, or your Amp user ID.
 - Click **Stop lending** or close the tab at any time to disconnect it.
@@ -43,11 +43,11 @@ You'll need Chrome 116+ on any desktop OS.
 
 ## Usage
 
-Open a page, click the extension icon, and click **Lend this tab**. The tab joins a green **Amp** tab group and starts read-only on that site.
+Open a page, click the extension icon, and click **Lend this tab**. The tab joins a green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps your checkboxes.
 
 Popup controls:
 
-- **Allow clicks, typing and navigation** - lets Amp click, type, and navigate. Amp asks before each action, with an option to allow that site for the thread.
+- **Allow clicks, typing and navigation** - on by default: Amp asks before each action, with an option to allow that site for the thread. Untick it to make the tab read-only.
 - **Allow other sites** - lets Amp navigate to other sites. If this is off and you navigate away yourself, Amp is blocked until you go back.
 - **Release to other threads** - frees the tab from the current thread (one thread holds it at a time, with a 10-minute idle timeout) without ending the lend. **Stop lending** disconnects the tab.
 
@@ -105,7 +105,7 @@ Treat page content as untrusted: because Amp reads pages in your signed-in brows
 
 - **Blind reflector & forward secrecy:** Chrome generates a 256-bit root secret `K` (`abb1_<secret>`) and derives three independent subkeys via `HKDF-SHA256`: `gate` (routing capability), `auth` (banner authentication), and `psk`. On every WebSocket connection Chrome generates a fresh non-extractable P-256 ECDH keypair in RAM and signs its public key (`banner`) with `auth`. Each client request generates its own single-use P-256 ECDH keypair, mixes `ECDH + psk` via HKDF to derive directional `AES-256-GCM` keys (`c2b` and `b2c`), and binds ciphertexts to the connection and request IDs in AAD, with a 5-minute clock window and single-use replay tracking.
 - **What the reflector sees:** Only `SHA-256(gate)` in RAM, opaque ciphertexts, endpoint IP addresses, and packet sizes/timing. Compromising the reflector cannot read or forge browser commands or responses, and leaking `K` later cannot decrypt previously recorded sessions.
-- **Extension enforcement:** The extension enforces tab scope, read-only mode, single-site lock, thread leases, and handoffs. Approval prompts live in `plugin/index.ts`, so processes on an orb or runner that hold `BROWSER_BRIDGE_KEY` can bypass prompts: keep lent tabs read-only unless you trust the executor, and leave **Let Amp open its own tabs** off unless you want threads able to open and drive any site.
+- **Extension enforcement:** The extension enforces tab scope, read-only mode, single-site lock, thread leases, and handoffs. Approval prompts live in `plugin/index.ts`, so processes on an orb or runner that hold `BROWSER_BRIDGE_KEY` can bypass prompts: untick **Allow clicks, typing and navigation** unless you trust the executor, and leave **Let Amp open its own tabs** off unless you want threads able to open and drive any site.
 - **Field & action safety:** Snapshots omit form values, screenshots capture visible pixels, and `browser_fill` hides password/OTP values in prompts and output (though the agent chose the value). Element refs (`e12`) reset on navigation and check role and name; if focus moves while typing or a connection drops mid-action, the tool returns `unknown` without retrying. Pages can't click **Continue** on their own handoff card, though they can cover it (use **Continue** in the popup instead). Single-site lock only restricts navigation, not requests made by the page itself.
 
 ## Self-hosting the reflector (`relay/`)

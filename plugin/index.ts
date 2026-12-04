@@ -94,7 +94,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     what =
       tool === 'open_tab'
         ? `Open ${url.href} (site **${url.origin}**) in a new background tab.`
-        : `Open ${url.href} (site **${url.origin}**) in ${own ? `Amp's tab ${input.tab}` : `the tab lent on ${tab.origin}`}.`
+        : `Open ${url.href} (site **${url.origin}**) in ${own ? `Amp's tab ${input.tab}` : `the tab lent on ${tab.site ?? tab.origin}`}.`
   } else {
     const element = d!.role ? `${d!.role}${d!.name ? ` “${d!.name}”` : ''}` : 'the focused element'
     const enter = input.submit ? ', then press Enter' : ''

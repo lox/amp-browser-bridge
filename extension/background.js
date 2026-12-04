@@ -86,7 +86,7 @@ async function focusOrOpenSetup() {
   else await chrome.tabs.create({url}).catch(() => {});
 }
 
-/** {tabId, origin, allowActions, anyOrigin} */
+/** {tabId, site, domain, allowActions, anyOrigin}; see onLentSite. */
 const getLend = () => session.get("lend");
 
 /** Amp's own tabs: {[tabId]: {thread, lastUsed, groupId}}. Only the thread that opened a tab may use it. */
@@ -109,7 +109,7 @@ async function tabInfo() {
   const lend = await getLend();
   if (!lend) return null;
   const tab = await chrome.tabs.get(lend.tabId).catch(() => null);
-  return tab ? {title: tab.title || "", url: tab.url || "", origin: lend.origin, allow_actions: lend.allowActions, any_origin: lend.anyOrigin} : null;
+  return tab ? {title: tab.title || "", url: tab.url || "", site: lend.site, allow_actions: lend.allowActions, any_origin: lend.anyOrigin} : null;
 }
 
 /**
@@ -495,8 +495,8 @@ async function execute(lend, tool, args, effects) {
   // no input, which could also land on the card's Continue button as a trusted click.
   if ((await session.get("handoff"))?.tabId === lend.tabId) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return, or call it again if it failed; browser_status shows whether the user continued.");
   const tab = await chrome.tabs.get(lend.tabId);
-  if (!lend.anyOrigin && originOf(tab.url) !== lend.origin) {
-    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  if (!onLentSite(lend, tab.url)) {
+    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow other sites.`);
   }
   switch (tool) {
     case "snapshot": return withChallenge(lend, await snapshot(target, lend, tab), 0);
@@ -524,6 +524,24 @@ function originOf(url) {
   } catch {
     return "";
   }
+}
+
+/**
+ * Whether a URL is on the site the tab was lent on, or the user allowed any site. A site is a scheme
+ * and registrable domain, so support.example.com is on https://example.com, while two github.io
+ * blogs are different sites. IP addresses and localhost have no registrable domain: only the exact
+ * origin counts.
+ */
+function onLentSite(lend, raw) {
+  if (lend.anyOrigin) return true;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (!lend.domain) return url.origin === lend.site;
+  return url.protocol === new URL(lend.site).protocol && (url.hostname === lend.domain || url.hostname.endsWith(`.${lend.domain}`));
 }
 
 // A target is the tab, or a frame in it: a cross-site frame runs in its own process and is reached
@@ -618,8 +636,8 @@ async function world(target) {
 /** The current document's ID, refusing if the tab has left the lent site. */
 async function documentID(target, lend) {
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
-    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  if (!onLentSite(lend, frameTree.frame.url)) {
+    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow other sites.`);
   }
   return frameTree.frame.loaderId;
 }
@@ -1421,8 +1439,8 @@ async function activeNodeInFrame(cur) {
  */
 async function focusedState(target, lend) {
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
-    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  if (!onLentSite(lend, frameTree.frame.url)) {
+    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow other sites.`);
   }
   const frames = await frameTargets(target);
   let cur = target;
@@ -1584,8 +1602,8 @@ async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   // Canonicalize once to integer viewport CSS pixels so hit-testing, crop, prompt and dispatch match.
   const x = Math.round(Number(rawX)), y = Math.round(Number(rawY));
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!lend.anyOrigin && originOf(frameTree.frame.url) !== lend.origin) {
-    throw new Error(`The tab has left ${lend.origin}, the site it was lent on. Ask the user to go back or to allow other sites.`);
+  if (!onLentSite(lend, frameTree.frame.url)) {
+    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow other sites.`);
   }
   const topMainFrameId = frameTree.frame.id;
   const {cssVisualViewport: topView} = await cdp(target, "Page.getLayoutMetrics");
@@ -1893,7 +1911,7 @@ async function navigate(target, lend, raw, effects) {
   const url = new URL(raw);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
-  if (!lend.anyOrigin && url.origin !== lend.origin) throw new Error(`This tab is limited to ${lend.origin}. Ask the user to allow other sites in the extension popup.`);
+  if (!onLentSite(lend, url.href)) throw new Error(`This tab is limited to ${lend.site}. Ask the user to allow other sites in the extension popup.`);
   effects.sent = true;
   const result = await cdp(target, "Page.navigate", {url: url.toString()});
   // A download ends the navigation with net::ERR_ABORTED, but it went ahead; the tab stays where it was.
@@ -1939,7 +1957,7 @@ async function probeChallenge(lend) {
   const probe = await cdp(target, "Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "amp-browser-bridge"})
     .then(({executionContextId}) => cdp(target, "Runtime.evaluate", {contextId: executionContextId, expression: `(${probePage})(${JSON.stringify(PROBE_SELECTORS)})`, returnByValue: true}))
     .then(({result, exceptionDetails}) => exceptionDetails ? null : result.value, () => null);
-  if (!probe || (!lend.anyOrigin && originOf(probe.url) !== lend.origin)) return null;
+  if (!probe || !onLentSite(lend, probe.url)) return null;
   // Turnstile puts its iframe in a closed shadow root, out of querySelector's reach; the frame tree has it.
   const frames = [];
   const collect = (node) => {
@@ -2148,12 +2166,20 @@ async function lend(tabId) {
     return had;
   });
   await attach(tabId);
-  // Lent read-only and limited to the current site until the user widens it.
+  // Chrome's own public suffix list names the page's registrable domain.
+  const {frameTree} = await cdp({tabId}, "Page.getFrameTree");
+  const domain = frameTree.frame.domainAndRegistry || "";
+  const page = new URL(frameTree.frame.url);
+  // Clicks and typing start allowed, since the plugin asks before each one; the site limit starts on.
+  // Lending the same tab again keeps what the user chose for it, on the site it is on now.
+  const kept = previous?.tabId === tabId ? previous : {allowActions: true, anyOrigin: false};
   // Chrome deletes a group when its last tab leaves, so remember enough to recreate it, unless
-  // that was Amp's own group: then Stop lending leaves the tab ungrouped, as yours.
-  const previousGroup = tab.groupId >= 0 && !wasAgent ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
+  // that was Amp's own group: then Stop lending leaves the tab ungrouped, as yours. A tab lent
+  // again is already in the Amp group, so it keeps the group it was first lent from.
+  const previousGroup = previous?.tabId === tabId ? previous.previousGroup
+    : tab.groupId >= 0 && !wasAgent ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
   await session.set("lend", {
-    tabId, origin: originOf(tab.url), allowActions: false, anyOrigin: false,
+    tabId, site: domain ? `${page.protocol}//${domain}` : page.origin, domain, allowActions: kept.allowActions, anyOrigin: kept.anyOrigin,
     previousGroup: previousGroup && {id: previousGroup.id, title: previousGroup.title, color: previousGroup.color, windowId: previousGroup.windowId},
   });
   await groupTab(tabId);

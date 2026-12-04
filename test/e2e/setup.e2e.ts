@@ -45,11 +45,11 @@ await shot('2-amp-connected')
 // Lend the test page from the real toolbar popup.
 const popup = await openPopup(`${PAGE}/`)
 await popup.click('lend')
-check('Lend this tab in the popup lends it', await until(async () => (await popup.text('status')) === 'Lent read-only'), { status: await popup.text('status'), detail: await popup.text('detail') })
+check('Lend this tab in the popup lends it', await until(async () => (await popup.text('status')) === 'Lent'), { status: await popup.text('status'), detail: await popup.text('detail') })
 await popup.close()
 await showTab(SETUP)
 check('every step is green', await until(async () => Object.values(await steps(setup)).every((s) => s === 'ok')), await steps(setup))
-check('the lent step names the tab', /Lent read-only: Bridge test page/.test(await detail(setup, 'lent')), await detail(setup, 'lent'))
+check('the lent step names the tab', /Lent with clicks and typing allowed: Bridge test page/.test(await detail(setup, 'lent')), await detail(setup, 'lent'))
 await shot('3-all-green')
 
 // Reload on chrome://extensions: the lend ends, the key and custom reflector stay, and it reconnects with a new ephemeral session.
