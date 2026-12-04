@@ -3,12 +3,38 @@
 <h1>Apps</h1>
 <p id="out">Nothing yet</p>
 <!-- Tiles drawn as plain divs, with one listener on their container and a pointer cursor on each. -->
-<div id="tiles"><div class="tile" data-app="Shared Folder"><i></i><span>Shared Folder</span></div><div class="tile" data-app="Network"><i></i><span>Network</span></div></div>
+<div id="tiles"><div class="tile" data-app="Shared Folder"><i></i><span>Shared Folder</span></div><div class="tile" data-app="Network"><i></i><b title="New" style="display:inline-block;width:6px;height:6px;background:#0a0"></b><span>Network</span></div></div>
 <script>document.getElementById('tiles').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) document.getElementById('out').textContent = 'Opened ' + t.dataset.app })</script>
 <!-- A div with its own handler and no pointer cursor. -->
 <div onclick="document.getElementById('out').textContent = 'Logs opened'">Open logs</div>
-<!-- An icon with no text, like a window's close button. -->
-<div class="win-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
+<!-- An icon with no text, like a window's close button; and a role-less delegated <span> icon bar. -->
+<div class="win-close button__icon-close" style="cursor:pointer;width:16px;height:16px;background:#999" onclick="document.getElementById('out').textContent = 'Closed'"></div>
+<div id="win-tools" style="cursor:pointer"><span id="help-btn" class="tool-help" title="Help" style="display:inline-block;width:16px;height:16px;background:#aaa"></span><span class="sc-menu css-chevron svelte-button" style="display:inline-block;width:16px;height:16px;background:#bbb"></span><span class="tool-pin" style="display:inline-block;width:16px;height:16px"><svg width="16" height="16"><title>Pin</title><rect width="16" height="16" fill="#999"/></svg></span></div>
+<script>document.getElementById('win-tools').addEventListener('click', (e) => { if (e.target.closest('.tool-help')) document.getElementById('out').textContent = 'Help opened'; if (e.target.closest('.sc-menu')) document.getElementById('out').textContent = 'Menu opened'; if (e.target.closest('.tool-pin')) document.getElementById('out').textContent = 'Pinned' })</script>
+<!-- A shared-cursor bar with focusable icon children splits too; a chip with decorative icons stays one ref. -->
+<div id="shared-bar" style="cursor:pointer"><span tabindex="0" class="bar-a" style="display:inline-block;width:16px;height:16px;background:#ccc"></span><span tabindex="0" class="bar-b" style="display:inline-block;width:16px;height:16px;background:#ddd"></span></div>
+<div id="user-chip" style="cursor:pointer" onclick="document.getElementById('out').textContent = 'Chip opened'"><img alt="Alice" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width:16px;height:16px"><span class="online-dot" style="display:inline-block;width:8px;height:8px;background:#0a0"></span></div>
+<!-- Noise that must NOT get refs: custom scrollbar, large mask, hashed CSS-in-JS sprites (including real styled-components static + dynamic classes, data-emotion, Svelte <style id="svelte-..."/>, and BEM -sc-), while nested semantic selectors inside those style tags stay intact; plus a body-delegated cursor:pointer icon. -->
+<span class="body-delegated" style="cursor:pointer;display:inline-block;width:16px;height:16px;background:#888"></span>
+<script>document.body.addEventListener('click', (e) => { if (e.target.closest?.('.body-delegated')) document.getElementById('out').textContent = 'Body delegated' })</script>
+<style data-styled="active" data-styled-version="6.1.0" id="sc-sheet"></style>
+<script>
+document.getElementById('sc-sheet').sheet.insertRule('.bXyzAb .sc-menu{color:inherit}', 0)
+document.getElementById('sc-sheet').sheet.insertRule('data-styled.g1[id="sc-abcdef"]{content:"bXyzAb,"}', 1)
+</script>
+<style data-emotion="css abcdef">.css-abcdef .css-chevron{background:#eee}</style>
+<link rel="stylesheet" href="data:text/css,%40media(min-width:1px)%7Bdiv.svelte-dvinuz%7Bbackground:%23eee%7D%7D.svelte-button%7Bcolor:inherit%7D">
+<div id="closed-sc-host"></div>
+<script>
+const csr = document.getElementById('closed-sc-host').attachShadow({mode: 'closed'})
+csr.innerHTML = `<style data-emotion="css shdwab">.css-shdwab{background:#eee}</style><div class="css-shdwab" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>`
+</script>
+<div class="y-bar bar" style="cursor:pointer;width:6px;height:200px;background:#ddd" onclick="void 0"></div>
+<div class="module-list-mask" style="width:200px;height:120px;background:#eee" onclick="void 0"></div>
+<div class="Card__Icon-sc-f752c3ab-2 Card__Icon-sc-abcdef-2" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
+<div class="sc-aXZVg css-1a2b3c sc-abcdef bXyzAb css-abcdef svelte-dvinuz svelte-1abc23" style="cursor:pointer;width:16px;height:16px;background:#eee" onclick="void 0"></div>
+<div role="application" aria-label="Control Panel" tabindex="0"><div role="group" aria-label="Logs" tabindex="0"><table><tr><td tabindex="0">Log cell 1</td><td tabindex="0">Log cell 2</td></tr></table></div></div>
+<div onclick="void 0"><div contenteditable="true">typed draft secret</div></div>
 <!-- Hidden, so not clickable, though it keeps its handler. -->
 <div style="display:none" onclick="document.getElementById('out').textContent = 'Secret'">Secret action</div>
 <!-- A container that listens for its button's clicks: the button gets the ref. -->
