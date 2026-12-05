@@ -45,7 +45,6 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t =
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await lend(tabId)
-await message({ action: 'release', tabId })
 await permissions(false, false)
 
 const status = JSON.parse((await run('browser_status')).ok)
@@ -68,7 +67,12 @@ await run('browser_type', { ref: ref(/textbox "Search"/, await snapshot()), text
 check('type dialog quotes the text', /from plugin/.test(dialogs.at(-1).message) && /press Enter/.test(dialogs.at(-1).message))
 await run('browser_type', { ref: ref(/textbox "Search"/, await snapshot()), text: 'again' })
 check('allow for this thread: no second dialog', dialogs.length === before + 1, dialogs.length - before)
-check('other thread still asks and is blocked by the lease', /in use by thread/.test((await run('browser_snapshot', {}, ctx('T-00000000-0000-0000-0000-0000000000c2'))).err ?? ''))
+{
+  const c2 = ctx('T-00000000-0000-0000-0000-0000000000c2')
+  const n = dialogs.length
+  await run('browser_type', { ref: ref(/textbox "Search"/, (await run('browser_snapshot', {}, c2)).ok as string), text: 'c2' }, c2)
+  check('another thread shares the tab but asks for itself', dialogs.length === n + 1, dialogs.length - n)
+}
 
 const shot = (await run('browser_screenshot')).ok as any
 check('screenshot falls back to inline base64 when upload fails and reports CSS viewport size', shot?.[0]?.type === 'image' && shot[0].data?.length > 1000 && shot?.[1]?.type === 'text' && /Viewport: \d+x\d+ CSS px/.test(shot[1].text), shot?.map((b: any) => b.type))
@@ -77,7 +81,6 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
 {
   const page = cdp((await pageTarget()).webSocketDebuggerUrl)
   check('click rejects missing or combined ref and coordinates', /either ref/.test((await run('browser_click', {})).err ?? '') && /either ref/.test((await run('browser_click', { ref: 'e1', x: 10, y: 10 })).err ?? ''))
-  await message({ action: 'release', tabId })
   const c3 = () => ctx('T-00000000-0000-0000-0000-0000000000c3')
   const box = JSON.parse((await page('Runtime.evaluate', { expression: 'JSON.stringify(document.getElementById("pad").getBoundingClientRect())', returnByValue: true })).result.value)
   const cx = Math.round(box.left + 30), cy = Math.round(box.top + 20)
@@ -110,7 +113,6 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
   await page('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "none"' })
   check('coordinate click refuses when the target under (x, y) changed during approval', /changed since the click was approved/.test(swapped.err ?? '') && !((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Overlay got it'), swapped)
   uploadCrop = false
-  await message({ action: 'release', tabId })
   await snapshot()
 }
 

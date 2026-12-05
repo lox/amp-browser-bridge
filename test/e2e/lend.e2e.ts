@@ -25,7 +25,7 @@ check('snapshot hides field contents', !snap.outline.includes('"old"'), snap.out
   check('describe returns role and name', d?.ref === button && d.role === 'button' && d.name === 'Press me' && d.url === `${PAGE}/`, d)
 }
 check('read-only refuses click', /read-only/.test((await call(A, 'click', { ref: button })).error ?? ''))
-check('lease blocks second thread', /in use by thread T-0{8}-0{4}-0{4}-0{4}-0{11}a/.test((await call(B, 'snapshot')).error ?? ''))
+check('another thread shares the lent tab', !!(await call(B, 'snapshot')).result?.outline)
 
 await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
 // Refs and the lend must survive a service worker restart, in session storage.

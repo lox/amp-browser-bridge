@@ -29,7 +29,7 @@ const before = await ev(`chrome.tabs.query({}).then(t => t.length)`)
 check('open_tab refused while off', /hasn't let Amp open/.test((await call(A, 'open_tab', { url: `${PAGE}/` })).error ?? ''))
 check('no tab opened while off', (await ev(`chrome.tabs.query({}).then(t => t.length)`)) === before)
 
-// A lends the page tab (read-only); B is locked out of it, but not out of its own tabs.
+// A lends the page tab (read-only); B shares it, and opens tabs of its own that only it can use.
 const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/'}).then(t => t[0].id)`)
 await message({ action: 'lend', tabId: lentId })
 await message({ action: 'permissions', tabId: lentId, allowActions: false, anyOrigin: false })
@@ -38,7 +38,7 @@ await message({ action: 'agentTabs', enabled: true })
 check('status reports agent tabs enabled', (await api('/status', B)).agent_tabs?.enabled === true)
 const opened = await call(B, 'open_tab', { url: `${PAGE}/other.html` })
 const tabB = opened.result?.tab
-check('B opens its own tab while A holds the lent tab', Number.isInteger(tabB), opened)
+check('B opens its own tab while a tab is lent', Number.isInteger(tabB), opened)
 const info = await ev(`chrome.tabs.get(${tabB}).then(async t => ({active: t.active, status: t.status, url: t.url, group: t.groupId < 0 ? null : await chrome.tabGroups.get(t.groupId)}))`)
 check('it opens in the background, loaded', info.active === false && info.status === 'complete' && info.url.endsWith('/other.html'), info)
 check('in a collapsed green Amp group', info.group?.title === 'Amp' && info.group.color === 'green' && info.group.collapsed === true, info.group)
@@ -66,9 +66,9 @@ check('screenshot of a never-shown background tab', shotB?.mime_type === 'image/
 
 // Ownership and the lent tab's own limits are unchanged.
 check("A cannot use B's tab", /belongs to another thread/.test((await call(A, 'snapshot', { tab: tabB })).error ?? ''))
-check("B cannot use A's lent tab by naming it", /in use by thread/.test((await call(B, 'snapshot', { tab: lentId })).error ?? ''))
+check('B can name the lent tab', !!(await call(B, 'snapshot', { tab: lentId })).result?.outline)
 check('lent tab still read-only', /read-only/.test((await call(A, 'click', { ref: 'e1' })).error ?? ''))
-check('B still locked out of the lent tab', /in use by thread/.test((await call(B, 'snapshot')).error ?? ''))
+check('B shares the lent tab without naming it', !!(await call(B, 'snapshot')).result?.outline)
 const sB = await api('/status', B), sA = await api('/status', A)
 check('status shows each thread only its own tabs', sB.agent_tabs.tabs.length === 2 && sA.agent_tabs.tabs.length === 0, { sA: sA.agent_tabs, sB: sB.agent_tabs })
 

@@ -84,7 +84,7 @@ check('BROWSER_BRIDGE_KEY works on a runner without amp on PATH', JSON.parse(fir
 
 // Handoff survives an MV3 service worker restart (which rotates Chrome's ephemeral ECDH key -> HTTP 409 refresh on polls).
 const snap = (await run('browser_snapshot', {}, makeCtx(A))).ok as string
-check('Runner A takes the tab lease and reads the page', snap?.includes('Bridge test page'), snap)
+check('Runner A reads the page', snap?.includes('Bridge test page'), snap)
 const btnRef = snap.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
 await run('browser_click', { ref: btnRef }, makeCtx(A, true))
 check('site allowance recorded for initial browser key', approvals === 1)
@@ -92,7 +92,7 @@ await run('browser_click', { ref: btnRef }, makeCtx(A, true))
 check('repeat click under same browser key skips prompt', approvals === 1)
 
 const blocked = await run('browser_snapshot', {}, makeCtx(B))
-check('Runner B is blocked by Chrome’s tab lease', /in use by thread/.test(blocked.err ?? ''), blocked)
+check('Runner B shares the lent tab', !!blocked.ok, blocked)
 
 const handoffPromise = run('browser_handoff', { message: 'Approve after worker restart' }, makeCtx(A))
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)

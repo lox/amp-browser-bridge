@@ -170,11 +170,8 @@ export async function openPopup(url: string) {
     text: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).textContent`),
     visible: (id: string) => evaluate(page, `!!document.getElementById(${JSON.stringify(id)}).offsetParent`),
     checked: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).checked`),
-    // The same, for an element found by a CSS selector, such as '#lent .stop' in a lent tab's row.
+    // A click on an element found by a CSS selector, such as a button in one row of a list.
     clickQuery: (selector: string) => clickElement(page, `document.querySelector(${JSON.stringify(selector)})`),
-    textQuery: (selector: string) => evaluate(page, `document.querySelector(${JSON.stringify(selector)})?.textContent`),
-    visibleQuery: (selector: string) => evaluate(page, `!!document.querySelector(${JSON.stringify(selector)})?.offsetParent`),
-    checkedQuery: (selector: string) => evaluate(page, `document.querySelector(${JSON.stringify(selector)})?.checked`),
     close: () => evaluate(page, 'window.close()').catch(() => {}),
   }
 }

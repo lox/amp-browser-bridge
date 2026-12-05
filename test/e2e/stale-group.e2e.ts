@@ -1,4 +1,4 @@
-// Release keeps the tab grouped; a lend that ends without Stop (Reload in chrome://extensions) still clears
+// A lend keeps the tab grouped; a lend that ends without Stop (Reload in chrome://extensions) still clears
 // the Amp group and leaves the user's own groups alone.
 import { PAGE, check, done, evaluate, message, pair, reloadExtension, restartWorker, until, wakeWorker } from './lib'
 
@@ -17,8 +17,7 @@ const mineGroup = await ev(`chrome.tabs.group({tabIds: [${mine}]}).then(g => chr
 await ev(`chrome.tabs.group({tabIds: [${tab}]}).then(g => chrome.tabGroups.update(g, {title: 'Work', color: 'blue'}))`)
 await message({ action: 'lend', tabId: tab })
 check("lent tab is in a new Amp group, not the user's", (await groupOf(tab)) === 'Amp' && (await groupId(tab)) !== mineGroup)
-await message({ action: 'release', tabId: tab }) // what the popup's Release does
-check('Release keeps the tab lent and grouped', (await message({ action: 'state' })).lends.length === 1 && (await groupOf(tab)) === 'Amp')
+check('the lent tab stays grouped', (await message({ action: 'state' })).lends.length === 1 && (await groupOf(tab)) === 'Amp')
 
 // An idle worker restart keeps session storage, so the group must stay.
 ;({ send: sw } = await restartWorker())
