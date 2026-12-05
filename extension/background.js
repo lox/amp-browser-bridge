@@ -2202,7 +2202,10 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
   if (running.get(tabId) > 0) throw new Error("Amp is using this tab right now. Try again in a moment.");
+  // Keep this tab only keeps a tab Amp opened; on any other tab it does nothing at all.
+  if (keep && !(await getAmpTabs())[tabId]?.opened) return;
   pending.add(tabId);
+  let kept = true;
   try {
     const previous = (await getAmpTabs())[tabId];
     await attach(tabId);
@@ -2228,11 +2231,11 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
     // Decided on the record as it is now, under its lock, so overlapping requests see each other.
-    await updateAmpTabs((tabs) => {
+    kept = await updateAmpTabs((tabs) => {
       const cur = tabs[tabId];
-      // Keep this tab only keeps a tab Amp opened: once kept, another Keep changes nothing, and
-      // only Lend on this site moves a lent tab's site.
-      if (keep && !cur?.opened) return;
+      // Checked again under the lock: an overlapping Keep may have kept it meanwhile, and only
+      // Lend on this site moves a lent tab's site.
+      if (keep && !cur?.opened) return false;
       tabs[tabId] = {
         tabId, opened: false,
         // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
@@ -2240,12 +2243,15 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
         ...(cur?.opened && cur.access !== "any" ? {site: cur.site, domain: cur.domain} : {site, domain}),
         lentAt: now, lastUsed: cur?.lastUsed ?? null, touched: now, groupId, previousGroup,
       };
+      return true;
     });
+    if (!kept) return;
     // Session storage dies with a reload; this local record lets startup undo exactly this grouping.
     if (groupId != null) await updateAmpGroups((groups) => void (groups[tabId] = {tabId, groupId, previousGroup}));
   } finally {
     pending.delete(tabId);
   }
+  if (!kept) return;
   await forgetRefs(tabId);
   // A move out of the group while lending was ignored as the extension's own; check for one now.
   const rec = (await getAmpTabs())[tabId];

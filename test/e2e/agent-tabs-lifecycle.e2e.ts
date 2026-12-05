@@ -144,6 +144,12 @@ await ev(`chrome.tabs.ungroup(${t5})`)
 check('dragged out of the group: refused', await until(async () => /isn't an Amp tab/.test((await call(B, 'snapshot', { tab: t5 })).error ?? '')))
 check('dragged out of the group: still open', await exists(t5))
 
+// Keep on a tab that isn't one Amp opened does nothing, not even clearing threads' refs.
+{
+  const r = refOf((await call(A, 'snapshot', { tab: lentId })).result, /button "Press me"/)
+  await message({ action: 'lend', tabId: lentId, keep: true })
+  check('a Keep on a lent tab leaves its refs alone', !!r && (await call(A, 'describe', { tab: lentId, ref: r })).result?.name === 'Press me')
+}
 // Keeping a read only tab Amp opened leaves it read only.
 {
   const t7 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
