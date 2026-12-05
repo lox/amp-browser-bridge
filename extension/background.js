@@ -218,20 +218,22 @@ async function bridgeStatus(thread = "") {
   const tabs = [];
   for (const rec of byLentAt(await getAmpTabs())) {
     const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
-    if (info) tabs.push(info);
+    if (info) tabs.push({...info, openedBy: rec.opened ? rec.openedBy : null});
   }
   const canOpen = await openingAllowed();
   const lent = tabs.filter((t) => !t.opened_by_amp);
+  // Older plugins reuse an approval only in the calling thread's own tabs, so list only those.
+  const own = tabs.filter((t) => t.opened_by_amp && t.openedBy === thread);
   return {
     handoff: await handoffStatus(thread),
     extension_connected: true,
     // Every Amp tab, newest first; any thread may use any of them.
-    tabs,
+    tabs: tabs.map(({openedBy: _, ...t}) => t),
     can_open_tabs: canOpen,
     // For plugins from before shared Amp tabs, which the Web Store may update this extension ahead
     // of: the one lent tab, and the tabs Amp opened.
     tab: lent.length === 1 ? {title: lent[0].title, url: lent[0].url, site: lent[0].site, allow_actions: lent[0].access !== "read", any_origin: lent[0].access === "any"} : null,
-    agent_tabs: {enabled: canOpen, tabs: tabs.filter((t) => t.opened_by_amp).map(({tab, title, url}) => ({tab, title, url}))},
+    agent_tabs: {enabled: canOpen, tabs: own.map(({tab, title, url}) => ({tab, title, url}))},
   };
 }
 
@@ -2226,7 +2228,8 @@ async function lend(tabId, {adopt = null} = {}) {
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
     await updateAmpTabs((tabs) => void (tabs[tabId] = {
-      tabId, opened: false, access: previous && !previous.opened ? previous.access : "site", site, domain,
+      tabId, opened: false, // Keeping a tab Amp opened never widens it: read only stays read only.
+      access: !previous ? "site" : !previous.opened || previous.access === "read" ? previous.access : "site", site, domain,
       lentAt: now, lastUsed: previous?.lastUsed ?? null, touched: now, groupId, previousGroup,
     }));
     // Session storage dies with a reload; this local record lets startup undo exactly this grouping.
@@ -2349,7 +2352,7 @@ async function openTab(thread, raw, effects) {
     }
     const opened = Date.now();
     await updateAmpTabs((tabs) => void (tabs[tab.id] = {
-      tabId: tab.id, opened: true, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
+      tabId: tab.id, opened: true, openedBy: thread, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
     }));
     await updateAmpGroups((groups) => void (groups[tab.id] = {tabId: tab.id, groupId, previousGroup: null}));
     // The user may have turned the setting off while the tab opened.
@@ -2574,7 +2577,7 @@ async function state() {
   const tabs = [];
   for (const rec of byLentAt(await getAmpTabs())) {
     const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
-    if (info) tabs.push({tabId: rec.tabId, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by});
+    if (info) tabs.push({tabId: rec.tabId, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by, onSite: onLentSite({...rec, anyOrigin: rec.access === "any"}, info.url)});
   }
   return {
     connected: ready,

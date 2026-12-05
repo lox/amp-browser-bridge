@@ -77,6 +77,7 @@ check('a tab B opened, limited to read only, refuses B too', await (async () => 
   return r
 })())
 const sA = await api('/status', A)
+check("an older plugin's agent_tabs lists only the calling thread's opened tabs", sA.agent_tabs.tabs.length === 0 && (await api('/status', B)).agent_tabs.tabs.length === 2, [sA.agent_tabs, (await api('/status', B)).agent_tabs])
 check('status shows every thread every Amp tab, with the thread that used each last', sA.tabs.length === 3 && sA.tabs.find((t: any) => t.tab === tabB)?.last_used_by === A && sA.tabs.find((t: any) => t.tab === tabB2)?.opened_by_amp === true, sA.tabs)
 
 // A handoff in a background tab: its group opens, WAIT shows everywhere, the popup says where, and
@@ -143,6 +144,14 @@ await ev(`chrome.tabs.ungroup(${t5})`)
 check('dragged out of the group: refused', await until(async () => /isn't an Amp tab/.test((await call(B, 'snapshot', { tab: t5 })).error ?? '')))
 check('dragged out of the group: still open', await exists(t5))
 
+// Keeping a read only tab Amp opened leaves it read only.
+{
+  const t7 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
+  await message({ action: 'access', tabId: t7, access: 'read' })
+  await message({ action: 'lend', tabId: t7 })
+  check('keeping a read only opened tab keeps it read only', (await ampTabs()).find((t) => t.tab === t7)?.access === 'read')
+  await message({ action: 'stop', tabId: t7 })
+}
 // Lending a tab Amp opened keeps it, limited to its site; Stop leaves it ungrouped.
 const t6 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
 await message({ action: 'lend', tabId: t6 })

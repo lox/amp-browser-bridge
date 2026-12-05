@@ -23,19 +23,6 @@ function threadLink(thread) {
 /** The site an access setting names, without its scheme. */
 const siteName = (site) => (site || "").replace(/^https?:\/\//, "");
 
-/** Whether a tab's page is on the site its access names (any site counts as on it). */
-function onSite(t) {
-  if (t.access === "any") return true;
-  try {
-    const url = new URL(t.url), site = new URL(t.site);
-    // A site with a port is an origin (an IP address or localhost); otherwise a registrable domain.
-    if (site.port) return url.origin === site.origin;
-    return url.protocol === site.protocol && (url.hostname === site.hostname || url.hostname.endsWith(`.${site.hostname}`));
-  } catch {
-    return true;
-  }
-}
-
 /** A row for another Amp tab: its page, its site or who opened it, Continue while Amp waits there, and Show. */
 function tabRow(t, waiting) {
   const li = document.createElement("li");
@@ -60,7 +47,8 @@ function render(s) {
   $("error").textContent = s.ok === false ? s.error : "";
   $("setup").classList.toggle("hidden", s.connected);
   $("reconnect").classList.toggle("hidden", s.connected);
-  $("controls").classList.toggle("hidden", !s.connected);
+  // Stop lending and Close tab are local, so they show while disconnected too.
+  $("controls").classList.toggle("hidden", !s.connected && !(s.tabs ?? []).some((t) => t.tabId === activeTab));
   // Local, so it works while disconnected too: turning off tabs Amp opened, and Show.
   $("amp").classList.remove("hidden");
   const handoffs = s.handoffs ?? [];
@@ -72,7 +60,7 @@ function render(s) {
   // This tab.
   // Lending again keeps a tab Amp opened, or moves a lent tab's site to the page it is on now.
   $("lend").textContent = !here ? "Lend this tab" : here.opened ? "Keep this tab" : "Lend on this site";
-  $("lend").classList.toggle("hidden", !!here && !here.opened && onSite(here));
+  $("lend").classList.toggle("hidden", !!here && !here.opened && here.onSite);
   $("lendHint").classList.toggle("hidden", !!here);
   $("continue").classList.toggle("hidden", !hereWaiting);
   $("stop").classList.toggle("hidden", !here);
