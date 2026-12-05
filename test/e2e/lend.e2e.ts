@@ -109,6 +109,25 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
   check('click on a plain text input', tb.result, tb)
+  for (const kind of ['button', 'tabbable group']) {
+    if (kind === 'tabbable group') await pg('Runtime.evaluate', { expression: `(() => {
+      const row = document.getElementById('shared-action');
+      row.setAttribute('role', 'group');
+      row.tabIndex = 0;
+    })()` })
+    const before = (await call(A, 'snapshot')).result
+    const shared = await call(A, 'click', { ref: refOf(before, /checkbox "Shared row label"/) })
+    const after = (await call(A, 'snapshot')).result
+    check(`label fallback refuses a shared ${kind} ancestor`, /covers/.test(shared.error ?? '') && !after.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(after.outline), shared)
+  }
+  await pg('Runtime.evaluate', { expression: `(() => {
+    const row = document.getElementById('shared-action');
+    row.removeAttribute('onclick');
+    row.tabIndex = -1;
+    document.getElementById('out').textContent = 'Reset';
+  })()` })
+  const structural = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/) })
+  check('label fallback permits a shared non-tabbable structural group, not just dialogs', structural.result && /checkbox "Shared row label" \(checked\)/.test((await call(A, 'snapshot')).result.outline), structural)
 }
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)

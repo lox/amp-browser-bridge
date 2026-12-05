@@ -1218,19 +1218,20 @@ async function describe(target, lend, tab, ref, x, y) {
 }
 
 function hitMatchesPrimary(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  // Check the label's branch, not shared structural ancestors such as a focusable dialog.
-  for (let n = h; n && !n.contains?.(this); n = n.parentNode || n.host) {
+  // Shared structural focus containers may have tabindex=-1, but shared actions still intercept clicks.
+  for (let n = h; n; n = n.parentNode || n.host) {
     if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!n.contains(this) || n.tabIndex >= 0)) return false;
   }
   return true;
 }
 
 function hitMatchesFallback(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
   let insideThis = false;
   for (let n = h; n; n = n.parentNode || n.host) {
     if (n === this) {
@@ -1240,15 +1241,16 @@ function hitMatchesFallback(h) {
   }
   if (insideThis) {
     for (let n = h; n && n !== this; n = n.parentNode || n.host) {
-      if (n.matches?.(NESTED)) return false;
+      if (n.matches?.(NESTED + ", [tabindex]")) return false;
     }
     return true;
   }
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  // A separate actionable wrapper around the label isn't part of the approved control.
-  for (let n = h; n && !n.contains?.(this); n = n.parentNode || n.host) {
+  // Label activation bubbles through shared ancestors too; only their structural focus is exempt.
+  for (let n = h; n; n = n.parentNode || n.host) {
     if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!n.contains(this) || n.tabIndex >= 0)) return false;
   }
   return true;
 }
