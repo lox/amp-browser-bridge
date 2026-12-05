@@ -10,7 +10,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import '../../extension/crypto.js'
-import { parseOrbsKey } from '../../plugin/crypto'
 import { BRIDGE, PAGE, cdp, check, dir, done, evaluate, message, pageTarget, pair, readOrbsKey, restartWorker, showTab, trustedClick, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1'
@@ -111,9 +110,10 @@ check('handoff completes across service worker restart and ephemeral ECDH key ro
 // Displacing Chrome with a second connection on the same gate stays displaced across worker restart until explicit Reconnect.
 {
   const BC = (globalThis as any).BridgeCrypto
-  // Any well-formed banner on this browser's gate displaces it; the reflector can't tell.
-  const fakeSession = await BC.createSession(await BC.deriveRoot(BC.generateSecret()))
-  const gate = parseOrbsKey(initialKey).address.gate
+  // The browser address can't register at all; only Chrome's own secret displaces it.
+  const secret = await evaluate(sw, `chrome.storage.local.get('bridgeKey').then(s => s.bridgeKey.secret)`)
+  const fakeSession = await BC.createSession(await BC.deriveRoot(secret))
+  const gate = fakeSession.gate
   const ws2 = new WebSocket(BRIDGE.replace('http', 'ws') + '/ext', { headers: { origin: 'chrome-extension://goknnphohomgekkahpdiphdfladfnmoc' } } as any)
   await new Promise<void>((res) => {
     ws2.onmessage = (e) => JSON.parse(String(e.data)).type === 'registered' && res()

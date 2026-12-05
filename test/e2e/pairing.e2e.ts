@@ -71,10 +71,10 @@ check('an unpaired machine can\'t read tabs', /hasn't approved “wandi-gateway�
 }
 
 const paired = await status()
-check('once allowed, it sees the lent tab as read only, whatever the tab allows', paired.paired === true && paired.machine?.name === 'wandi-gateway' && paired.tabs?.[0]?.access === 'read' && paired.can_open_tabs === false, paired)
+check('once allowed, it is read only, apart from the tab\'s own setting', paired.paired === true && paired.machine?.name === 'wandi-gateway' && paired.machine.access === 'read' && paired.tabs?.[0]?.access === 'site', paired)
 check('a read only machine reads the page', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
 const refused = await run('browser_click', { ref: 'e1' })
-check('the plugin refuses to act before asking the user', /read only/.test(refused.err ?? '') && prompts === 0, refused)
+check('the plugin refuses to act before asking, and points to Can act for this machine, not the tab', /Can act for “wandi-gateway”/.test(refused.err ?? '') && prompts === 0, refused)
 
 // A compromised machine skips the plugin and its prompts: Chrome still refuses what its grant doesn't allow.
 const saved = JSON.parse(readFileSync(file, 'utf8'))
@@ -82,8 +82,8 @@ const direct = createMachineClient(parseAddress(address), saved.key, 'wandi-gate
 const bypass = await direct.call(T, 'navigate', { tab: tabId, url: `${PAGE}/other.html` })
 check('Chrome refuses actions from a read only machine that skips the plugin', /read Amp tabs but not change them/.test(bypass.error ?? ''), bypass)
 check('the tab stayed where it was', !(await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.url)`)).includes('other.html'))
-for (const tool of ['open_tab', 'close_tab', 'click', 'type', 'fill', 'press', 'select']) {
-  const r = await direct.call(T, tool, { tab: tabId, url: `${PAGE}/`, ref: 'e1', text: 'x', value: 'x', key: 'Enter' })
+for (const tool of ['open_tab', 'close_tab', 'click', 'type', 'fill', 'press', 'select', 'scroll']) {
+  const r = await direct.call(T, tool, { tab: tabId, url: `${PAGE}/`, ref: 'e1', text: 'x', value: 'x', key: 'Enter', delta_y: 300 })
   if (!/not change them/.test(r.error ?? '')) check(`Chrome refuses ${tool} from a read only machine`, false, r)
 }
 
@@ -92,9 +92,9 @@ for (const tool of ['open_tab', 'close_tab', 'click', 'type', 'fill', 'press', '
   const browserPk = parseAddress(address).browserPk
   const realPk = machineIdentity(saved.key, browserPk).pk
   const impostor = { ...machineIdentity(generateMachineKey(), browserPk), pk: realPk }
-  const banner = (await (await fetch(`${BRIDGE}/banner`, { headers: { 'x-bridge-gate': parseAddress(address).gate } })).json()).banner
+  const banner = (await (await fetch(`${BRIDGE}/banner`, { headers: { 'x-bridge-addr': parseAddress(address).gate } })).json()).banner
   const sealed = sealMachineRequest(impostor, banner, { thread: T, method: 'GET', path: '/status', body: '', name: 'wandi-gateway' })
-  const res = await fetch(`${BRIDGE}/forward`, { method: 'POST', headers: { 'x-bridge-gate': parseAddress(address).gate, 'content-type': 'application/json' }, body: JSON.stringify(sealed.envelope) })
+  const res = await fetch(`${BRIDGE}/forward`, { method: 'POST', headers: { 'x-bridge-addr': parseAddress(address).gate, 'content-type': 'application/json' }, body: JSON.stringify(sealed.envelope) })
   check('a request with a forged machine proof is rejected', res.status === 401, res.status)
 }
 
@@ -110,6 +110,36 @@ check('a machine that can act clicks after the user approves', !!clicked.ok && p
   const s = await message({ action: 'state' })
   const m = s.machines.find((m: any) => m.kind === 'machine')
   check('Machines shows when it was last used', m.lastUsed > Date.now() - 60_000, m)
+}
+
+// A handoff belongs to its thread on the machine that started it. Thread ids show in every
+// machine's status, so another machine using the same id can't resume, poll or cancel it.
+{
+  const orbs = createKeyClient((await message({ action: 'orbsKey' })).orbsKey)
+  const started = await direct.call(T, 'handoff', { tab: tabId, message: 'Sign in, then click Continue' })
+  const id = started.result?.handoff_id
+  const resumed = await orbs.call(T, 'handoff', { tab: tabId, message: 'x' })
+  check('another machine with the same thread id can\'t resume the handoff', !!id && !resumed.result?.handoff_id && /already waiting/.test(resumed.error ?? ''), { started, resumed })
+  const poll = await orbs.request(T, `/handoff/${id}?wait=0`)
+  const cancel = await orbs.request(T, `/handoff/${id}/cancel`, { method: 'POST' })
+  check('nor poll or cancel it', /another thread/.test(poll.error ?? '') && /another thread/.test(cancel.error ?? ''), { poll, cancel })
+  check('the card is still up', (await message({ action: 'state' })).handoffs.length === 1)
+  check('its own machine sees it waiting', (await direct.request(T, '/status')).handoff?.state === 'waiting')
+  await direct.request(T, `/handoff/${id}/cancel`, { method: 'POST' })
+}
+
+// Trying another browser's address keeps this one in use until that browser allows the machine.
+{
+  const { formatAddress } = await import('../../plugin/crypto')
+  const { createECDH, randomBytes } = await import('node:crypto')
+  const e = createECDH('prime256v1')
+  e.generateKeys()
+  const elsewhere = formatAddress({ gate: randomBytes(32).toString('base64url'), browserPk: e.getPublicKey(null, 'compressed'), relay: BRIDGE })
+  const s = await status({ address: elsewhere })
+  check('an offline candidate browser doesn\'t replace the working one', s.paired === true && JSON.parse(readFileSync(file, 'utf8')).address === address, s)
+  check('and every tool still reaches the working browser', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
+  const bad = await run('browser_status', { address: `abb2a_${randomBytes(65).toString('base64url')}` })
+  check('an address with an invalid key is refused before it is saved', /invalid key/.test(bad.err ?? '') && JSON.parse(readFileSync(file, 'utf8')).address === address, bad)
 }
 
 // Revoke: the machine has to pair again.
@@ -128,7 +158,7 @@ check('a denied machine is told so, and to stop asking', denied.paired === false
   const orbsKey = (await message({ action: 'orbsKey' })).orbsKey
   const orbs = createKeyClient(orbsKey)
   const s = await orbs.request(T, '/status')
-  check('the orbs key works with no pairing, read only by default', s.paired === true && s.machine?.kind === 'orbs' && s.tabs?.[0]?.access === 'read', s)
+  check('the orbs key works with no pairing, read only by default', s.paired === true && s.machine?.kind === 'orbs' && s.machine.access === 'read', s)
   check('Chrome refuses actions over the orbs key while orbs are read only', /orbs read Amp tabs but not change them/.test((await orbs.call(T, 'click', { tab: tabId, ref: 'e1' })).error ?? ''))
   await message({ action: 'revokeMachine', id: 'orbs' })
   const after = await orbs.request(T, '/status')

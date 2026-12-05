@@ -376,3 +376,34 @@ test('fair-shares sockets across shared NATs, preempts pending hogs, and enforce
   expect(JSON.parse(nearLimitSealed.openResponse(await nearLimitRes.text())!.body).len).toBe(exactBody.length)
   nearLimitBrowser.ws.close()
 })
+
+test('a browser address routes to Chrome but cannot register as it; only reg can', async () => {
+  const { base } = setupRelay()
+  const root = await Browser.deriveRoot(generateSecret())
+  const session = await Browser.createSession(root)
+  const open = (reg: object) =>
+    new Promise<{ ws: WebSocket; closed: Promise<number> }>((resolve) => {
+      const ws = new WebSocket(base.replace('http', 'ws') + '/ext', { headers: { origin: ORIGIN } } as any)
+      stops.push(() => ws.close())
+      const closed = new Promise<number>((r) => (ws.onclose = (e) => r(e.code)))
+      ws.onmessage = (e) => JSON.parse(String(e.data)).type === 'registered' && resolve({ ws, closed })
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'register', banner: session.banner, ...reg }))
+    })
+  const chrome = await open({ gate: root.gate, reg: root.reg })
+  const banner = (addr: string) => fetch(`${base}/banner`, { headers: { 'x-bridge-addr': addr } })
+  expect((await banner(root.addr)).status).toBe(200)
+  // The address gate is SHA-256(reg); reg itself never reaches a caller.
+  expect(root.addr).not.toBe(root.reg)
+
+  // Registering the address gate as a plain gate, or as reg, lands on other channels.
+  const other = (await Browser.deriveRoot(generateSecret())).gate
+  await open({ gate: root.addr })
+  await open({ gate: other, reg: root.addr })
+  expect((await banner(root.addr)).status).toBe(200)
+  const stillChrome = await Promise.race([chrome.closed, Bun.sleep(200).then(() => 'open')])
+  expect(stillChrome).toBe('open')
+
+  // Whoever holds reg (Chrome, from its secret) does replace it.
+  await open({ gate: other, reg: root.reg })
+  expect(await chrome.closed).toBe(4001)
+})

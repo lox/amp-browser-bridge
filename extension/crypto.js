@@ -95,12 +95,16 @@
   async function deriveRoot(secret) {
     if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error("Invalid bridge secret.");
     const raw = fromBase64url(secret);
-    const [gateBytes, auth, psk] = await Promise.all([
+    const [gateBytes, auth, psk, regBytes] = await Promise.all([
       hkdf(raw, ROOT_SALT, "gate", 32),
       hkdf(raw, ROOT_SALT, "auth", 32),
       hkdf(raw, ROOT_SALT, "psk", 32),
+      hkdf(raw, ROOT_SALT, "reg", 32),
     ]);
-    return {gate: base64url(gateBytes), auth, psk};
+    // reg registers this browser's address with the reflector; the address carries only its hash.
+    const reg = base64url(regBytes);
+    const addr = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(reg))));
+    return {gate: base64url(gateBytes), auth, psk, reg, addr};
   }
 
   const bannerMac = (auth, connId, bPk) => hmacBase64url(auth, `${BANNER_CONTEXT}|${connId}|${bPk}`);
@@ -287,6 +291,7 @@
 
     return {
       gate: root.gate,
+      reg: root.reg,
       banner: {conn_id: connId, b_pk: bPk, sig},
       openRequest,
     };

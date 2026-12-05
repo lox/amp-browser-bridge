@@ -2,7 +2,7 @@ import type { PluginAPI, PluginToolContext } from '@ampcode/plugin'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
-import { createKeyClient, createMachineClient, generateMachineKey, pairingCode, parseAddress, type BridgeClient } from './crypto'
+import { createKeyClient, createMachineClient, generateMachineKey, machineIdentity, pairingCode, parseAddress, type BridgeClient } from './crypto'
 
 export const description = 'Lets Amp threads across orbs and runners use the Chrome tabs you lend, and background tabs they open, end-to-end encrypted through a blind reflector.'
 
@@ -14,7 +14,8 @@ export const description = 'Lets Amp threads across orbs and runners use the Chr
 // (abb2o_…) in BROWSER_BRIDGE_KEY, which Chrome grants its own limits. The old shared setup key
 // (abb1_…) still works where Chrome still accepts it.
 
-type Saved = { key: string; address: string }
+/** address is the browser this machine uses; candidate one it asked to pair with and Chrome hasn't allowed yet. */
+type Saved = { key: string; address: string; candidate?: string }
 const stateDir = () => process.env.AMP_BROWSER_BRIDGE_HOME || join(homedir(), '.amp-browser-bridge')
 const stateFile = () => join(stateDir(), 'machine.json')
 /** The name Chrome shows when this machine asks to pair. */
@@ -29,47 +30,77 @@ function readSaved(): Saved | null {
   }
 }
 
-/** Saves this machine's key (made once) with the browser address it pairs with. */
-function savePairing(address: string): Saved {
-  parseAddress(address)
-  const saved = { key: readSaved()?.key ?? generateMachineKey(), address: address.trim() }
+function writeSaved(saved: Saved) {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
   const tmp = `${stateFile()}.${process.pid}.tmp`
   writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 })
   renameSync(tmp, stateFile())
-  return saved
+}
+
+/**
+ * Records a browser address to pair with, after checking its key. A machine already using another
+ * browser keeps using it, for every thread, until Chrome allows the new one.
+ */
+function savePairing(raw: string) {
+  const address = raw.trim()
+  const parsed = parseAddress(address)
+  const old = readSaved()
+  const key = old?.key ?? generateMachineKey()
+  try {
+    machineIdentity(key, parsed.browserPk)
+  } catch {
+    throw new Error('That browser address has an invalid key. Ask the user to copy it again (Setup and status → Copy browser address).')
+  }
+  if (!old) writeSaved({ key, address })
+  else if (old.address !== address) writeSaved({ ...old, candidate: address })
 }
 
 type Client = BridgeClient & { kind: 'machine' | 'orbs' | 'legacy'; code?: string }
-let cachedId = ''
-let cachedClient: Client | null = null
+const clients = new Map<string, Client>()
 
 const NOT_SET_UP =
   "This machine isn't paired with the user's Chrome. Ask the user for their browser address (Amp Browser Bridge icon → Setup and status → Copy browser address, starting abb2a_; it is not a secret), then call browser_status with it as address. On an orb, the user can instead save the orbs key (Setup and status → Copy orbs key) as the personal secret BROWSER_BRIDGE_KEY: call `manage_amp` (`topic: \"secrets\"`, `operation: \"set\"`, `parameters: { scope: \"personal\", name: \"BROWSER_BRIDGE_KEY\" }`) so they can paste it into Amp's secret dialog, then run `amp orb restart-processes`."
 
+function machineClient(key: string, address: string): Client {
+  const id = `machine ${key} ${address}`
+  let c = clients.get(id)
+  if (!c) {
+    const parsed = parseAddress(address)
+    const m = createMachineClient(parsed, key, machineName())
+    c = { ...m, kind: 'machine', code: pairingCode(parsed.browserPk, m.machine.pk) }
+    clients.set(id, c)
+  }
+  return c
+}
+
 function clientFor(): Client {
   const saved = readSaved()
-  const env = (process.env.BROWSER_BRIDGE_KEY ?? '').trim()
   // A paired machine uses its own key; only machines without one use BROWSER_BRIDGE_KEY.
-  const id = saved ? `machine ${saved.key} ${saved.address}` : env ? `env ${env}` : ''
-  if (!id) throw new Error(NOT_SET_UP)
-  if (!cachedClient || cachedId !== id) {
-    if (saved) {
-      const address = parseAddress(saved.address)
-      const c = createMachineClient(address, saved.key, machineName())
-      cachedClient = { ...c, kind: 'machine', code: pairingCode(address.browserPk, c.machine.pk) }
-    } else {
-      cachedClient = createKeyClient(env)
-    }
-    cachedId = id
-  }
-  return cachedClient
+  if (saved) return machineClient(saved.key, saved.address)
+  const env = (process.env.BROWSER_BRIDGE_KEY ?? '').trim()
+  if (!env) throw new Error(NOT_SET_UP)
+  const id = `env ${env}`
+  let c = clients.get(id)
+  if (!c) clients.set(id, (c = createKeyClient(env)))
+  return c
 }
 
 /** browser_status, with what the agent should tell the user next. */
 async function status(ctx: PluginToolContext, address: unknown) {
   if (typeof address === 'string' && address.trim()) savePairing(address)
-  const client = clientFor()
+  // While a new browser waits for the user, ask it; the working one stays in use for every other tool.
+  const saved = readSaved()
+  let client = clientFor()
+  if (saved?.candidate) {
+    const candidate = machineClient(saved.key, saved.candidate)
+    const c = await candidate.request(ctx.thread.id, '/status', { signal: ctx.signal }).catch(() => null)
+    if (c?.paired === true) {
+      writeSaved({ key: saved.key, address: saved.candidate })
+      client = candidate
+    } else if (c?.extension_connected && c.paired === false) {
+      client = candidate
+    }
+  }
   const s = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   const out = (next?: string) => JSON.stringify(next ? { ...s, next } : s)
   if (!s.extension_connected) return out('Ask the user to open Chrome; the extension connects by itself.')
@@ -119,8 +150,15 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     }
   }
   // Don't ask the user to approve something the extension will refuse anyway.
-  const { extension_connected, tabs = [], can_open_tabs } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
+  const { extension_connected, tabs = [], can_open_tabs, machine, error, paired } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
+  if (error) throw new Error(error)
+  if (paired === false) throw new Error("Chrome hasn't approved this machine yet. Call browser_status and ask the user to allow it in the extension popup.")
+  // The machine's own grant comes before any tab's setting: no tab setting unlocks a read only machine.
+  if (machine && machine.access !== 'act') {
+    const who = machine.kind === 'orbs' ? 'Orbs' : machine.kind === 'legacy' ? 'Old shared setup key' : `“${machine.name}”`
+    throw new Error(`Chrome lets this machine read Amp tabs but not change them. Ask the user to choose Can act for ${who} under Machines in the extension popup.`)
+  }
   type AmpTab = { tab: number; site: string; domain?: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
   let tab: AmpTab | undefined
   if (tool === 'open_tab') {

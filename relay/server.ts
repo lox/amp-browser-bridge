@@ -1,7 +1,8 @@
 // Stateless blind ciphertext reflector for Amp Browser Bridge.
 //
 // Chrome connects outbound on `GET /ext` (WebSocket) and sends `{type: "register", gate, banner}`.
-// Amp plugin clients call `GET /banner` and `POST /forward` with `x-bridge-gate: <gate>`.
+// It may add `reg`, whose SHA-256 is its browser address's gate. Amp plugin clients call `GET /banner`
+// and `POST /forward` with `x-bridge-gate: <gate>` (old shared key) or `x-bridge-addr: <address gate>`.
 // The reflector hashes `SHA-256(gate)` in RAM to pair callers with Chrome's WebSocket and streams
 // opaque AES-256-GCM ciphertexts with pull-driven backpressure, global byte budgets, and longest-source
 // fair preemption so neither shared NATs nor multi-IP floods can starve legitimate users or OOM the VM.
@@ -60,6 +61,8 @@ type Channel = {
 type SocketData = {
   ip: string
   channelId?: string
+  /** The channel of this browser's address, when it registered one (see `reg`). */
+  aliasId?: string
   regTimer?: Timer
   countedUnregistered?: boolean
   countedSocket?: boolean
@@ -83,6 +86,10 @@ export interface RelayOptions {
 
 const validGate = (g: unknown): g is string => typeof g === 'string' && /^[A-Za-z0-9_-]{43}$/.test(g)
 const channelOf = (gate: string) => createHash('sha256').update(gate).digest('hex')
+// A browser address's gate is SHA-256(reg) and lives in its own namespace, so knowing the address
+// (which is shared, not secret) lets a caller reach the browser but never register as it.
+const addrOf = (reg: string) => createHash('sha256').update(reg).digest('base64url')
+const addrChannelOf = (addr: string) => createHash('sha256').update(`addr|${addr}`).digest('hex')
 
 function validBanner(b: unknown): b is Banner {
   if (!b || typeof b !== 'object') return false
@@ -259,14 +266,22 @@ export function startRelay(options: RelayOptions = {}) {
 
   function evictSocket(victim: ServerWebSocket<SocketData>) {
     releaseSocket(victim)
-    const id = victim.data.channelId
-    if (id && channels.get(id)?.ws === victim) {
-      const slot = channels.get(id)!
-      channels.delete(id)
-      dropPending(slot)
-    }
-    victim.data.channelId = undefined
+    unregisterChannels(victim)
     victim.close(1013, 'evicted under load')
+  }
+
+  /** Removes the channels this socket holds (its gate and its address) and fails their pending requests. */
+  function unregisterChannels(ws: ServerWebSocket<SocketData>) {
+    let slot: Channel | undefined
+    for (const id of [ws.data.channelId, ws.data.aliasId]) {
+      if (id && channels.get(id)?.ws === ws) {
+        slot = channels.get(id)
+        channels.delete(id)
+      }
+    }
+    ws.data.channelId = undefined
+    ws.data.aliasId = undefined
+    if (slot) dropPending(slot)
   }
 
   /** Admits a newly upgraded WebSocket, evicting from the heaviest IP when unregistered or total pools are full. */
@@ -462,8 +477,9 @@ export function startRelay(options: RelayOptions = {}) {
       if (site && site !== 'none' && site !== 'same-origin') return new Response('forbidden', { status: 403 })
 
       const gate = req.headers.get('x-bridge-gate')
-      if (!validGate(gate)) return new Response('unauthorized', { status: 401 })
-      const channelId = channelOf(gate)
+      const addr = req.headers.get('x-bridge-addr')
+      if (!validGate(gate) && !validGate(addr)) return new Response('unauthorized', { status: 401 })
+      const channelId = validGate(addr) ? addrChannelOf(addr) : channelOf(gate!)
 
       if (url.pathname === '/banner' && req.method === 'GET') {
         const slot = channels.get(channelId)
@@ -557,20 +573,25 @@ export function startRelay(options: RelayOptions = {}) {
         }
 
         if (!ws.data.channelId) {
-          if (msg?.type !== 'register' || !validGate(msg.gate) || !validBanner(msg.banner)) {
+          if (msg?.type !== 'register' || !validGate(msg.gate) || !validBanner(msg.banner) || (msg.reg !== undefined && !validGate(msg.reg))) {
             return ws.close(1008, 'bad registration')
           }
           clearTimeout(ws.data.regTimer)
           releaseUnregistered(ws)
           const channelId = channelOf(msg.gate)
-          const previous = channels.get(channelId)
-          if (previous && previous.ws !== ws) {
-            previous.ws.data.channelId = undefined
-            dropPending(previous)
-            previous.ws.close(4001, 'replaced')
+          const aliasId = msg.reg ? addrChannelOf(addrOf(msg.reg)) : undefined
+          for (const id of [channelId, aliasId]) {
+            const previous = id ? channels.get(id) : undefined
+            if (previous && previous.ws !== ws) {
+              unregisterChannels(previous.ws)
+              previous.ws.close(4001, 'replaced')
+            }
           }
           ws.data.channelId = channelId
-          channels.set(channelId, { ws, banner: msg.banner, pending: new Map(), uploads: 0 })
+          ws.data.aliasId = aliasId
+          const slot: Channel = { ws, banner: msg.banner, pending: new Map(), uploads: 0 }
+          channels.set(channelId, slot)
+          if (aliasId) channels.set(aliasId, slot)
           sendWs(ws, JSON.stringify({ type: 'registered' }), true)
           return
         }
@@ -668,12 +689,7 @@ export function startRelay(options: RelayOptions = {}) {
       close(ws) {
         clearTimeout(ws.data.regTimer)
         releaseSocket(ws)
-        const id = ws.data.channelId
-        if (!id) return
-        const slot = channels.get(id)
-        if (slot?.ws !== ws) return
-        channels.delete(id)
-        dropPending(slot)
+        unregisterChannels(ws)
       },
     },
   })

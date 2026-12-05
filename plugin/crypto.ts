@@ -203,7 +203,8 @@ function sealWith(okm: Buffer, banner: Banner, reqId: string, cPk: string, req: 
 // ---- Paired machines (v4) ----
 //
 // Chrome has a long-term P-256 identity key B. A browser address (`abb2a_…`) carries the routing
-// gate and B's public key; it lets a machine reach Chrome and ask to pair, nothing more. Each
+// gate (the hash of a registration secret only Chrome holds, so the address can't register as
+// the browser at the reflector) and B's public key; it lets a machine reach Chrome and ask to pair, nothing more. Each
 // machine has its own P-256 key M (made on first use and kept in ~/.amp-browser-bridge, or, for
 // orbs, handed out by Chrome in the orbs key `abb2o_…`). A request is encrypted with keys from
 // ECDH(c, b) and ECDH(c, B), for a fresh client key c and Chrome's per-connection key b, so only
@@ -323,6 +324,7 @@ export function createClient(rawKey: string, relayOverride?: string): BridgeClie
   return transport({
     relay,
     gate: root.gate,
+    header: 'x-bridge-gate',
     gateId: root.gate.slice(0, 12),
     checkBanner: (b) => verifyBanner(root, b),
     seal: (banner, req) => sealRequest(root, banner, req),
@@ -340,6 +342,7 @@ export function createMachineClient(address: Address, machineKey: string, name =
   const client = transport({
     relay: address.relay,
     gate: address.gate,
+    header: 'x-bridge-addr',
     gateId: `${address.gate.slice(0, 12)}:${id.pk.slice(0, 12)}`,
     checkBanner: wellFormedBanner,
     seal: (banner, req) => sealMachineRequest(id, banner, { ...req, name }),
@@ -361,6 +364,8 @@ export function createKeyClient(raw: string): BridgeClient & { readonly kind: 'o
 type Transport = {
   relay: string
   gate: string
+  /** x-bridge-gate for the old shared key, x-bridge-addr for a browser address. */
+  header: 'x-bridge-gate' | 'x-bridge-addr'
   gateId: string
   checkBanner: (b: unknown) => b is Banner
   seal: (banner: Banner, req: RequestPlaintext) => ReturnType<typeof sealRequest>
@@ -368,11 +373,11 @@ type Transport = {
   rejected: string
 }
 
-function transport({ relay, gate, gateId, checkBanner, seal, badBanner, rejected }: Transport): BridgeClient {
+function transport({ relay, gate, header, gateId, checkBanner, seal, badBanner, rejected }: Transport): BridgeClient {
   let cachedBanner: Banner | null = null
 
   async function fetchBanner(signal?: AbortSignal): Promise<Banner | null> {
-    const res = await fetch(`${relay}/banner`, { headers: { 'x-bridge-gate': gate }, redirect: 'manual', signal })
+    const res = await fetch(`${relay}/banner`, { headers: { [header]: gate }, redirect: 'manual', signal })
     if (res.status === 404) return null
     if (res.status >= 502 && res.status <= 504) {
       throw Object.assign(new Error(`The browser bridge reflector is temporarily unavailable (HTTP ${res.status}).`), { transient: true })
@@ -419,7 +424,7 @@ function transport({ relay, gate, gateId, checkBanner, seal, badBanner, rejected
           method: 'POST',
           redirect: 'manual',
           signal: init.signal,
-          headers: { 'x-bridge-gate': gate, 'content-type': 'application/json' },
+          headers: { [header]: gate, 'content-type': 'application/json' },
           body: JSON.stringify(sealed.envelope),
         })
         text = await readBoundedText(res, res.ok ? MAX_CIPHERTEXT_BYTES : MAX_BANNER_BYTES)
