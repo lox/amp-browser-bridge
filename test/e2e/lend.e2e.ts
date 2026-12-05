@@ -13,6 +13,19 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t =
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
+{
+  // Chrome won't attach to a page holding another extension's frame; the popup says what to do.
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  // Chromium can open the first page before the other extension's content script is ready.
+  await pg('Page.reload')
+  // Loaded, in the frame tree Chrome checks, not only in the DOM.
+  const frame = async () => ((await pg('Page.getFrameTree')).frameTree.childFrames ?? []).some((f: any) => f.frame.url.startsWith('chrome-extension://'))
+  await until(async () => { await pg('Runtime.evaluate', { expression: `document.getElementById("other-extension-frame") || postMessage('other-extension-frame', '*')` }); return frame() })
+  const refused = await message({ action: 'lend', tabId })
+  check("lending a page with another extension's frame explains why", refused.ok === false && /Another extension, such as a password manager/.test(refused.error), refused.error)
+  await pg('Runtime.evaluate', { expression: `postMessage('other-extension-frame-remove', '*')` })
+  await until(async () => !(await frame()))
+}
 await message({ action: 'lend', tabId: tabId })
 const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
 const st = await lent()

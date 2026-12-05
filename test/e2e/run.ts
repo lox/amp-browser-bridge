@@ -62,9 +62,11 @@ for (const script of scripts) {
   try {
     await waitFor('the reflector', async () => (await fetch('http://127.0.0.1:19989/healthz')).ok)
     const ext = join(root, 'extension')
+    // Stands in for a password manager that puts a frame of its own in pages (other-extension/).
+    const other = join(import.meta.dir, 'other-extension')
     browser = Bun.spawn([chrome, '--no-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage',
       '--window-position=0,0', '--window-size=1440,900', '--remote-debugging-port=9333', `--user-data-dir=${profile}`,
-      `--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--enable-unsafe-extension-debugging', `http://127.0.0.1:${page.port}/`],
+      `--disable-extensions-except=${ext},${other}`, `--load-extension=${ext},${other}`, '--enable-unsafe-extension-debugging', `http://127.0.0.1:${page.port}/`],
       { env: { ...process.env }, stdout: 'ignore', stderr: 'ignore' })
     await waitFor('Chrome', async () => (await fetch('http://127.0.0.1:9333/json/version')).ok)
     // Clean env: never pass real BROWSER_BRIDGE_* secrets into e2e scripts.

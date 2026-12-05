@@ -2266,6 +2266,10 @@ async function attach(tabId) {
   try {
     await chrome.debugger.attach({tabId}, "1.3");
   } catch (error) {
+    // Chrome refuses a tab holding another extension's frame, such as a password manager's menu.
+    if (String(error.message).includes("chrome-extension:// URL of different extension")) {
+      throw new Error("Another extension, such as a password manager, has a frame in this page, and Chrome doesn't let Amp use a tab with another extension's frame in it. Close that extension's menu or reload the page, then try again.");
+    }
     if (!String(error.message).includes("Another debugger is already attached")) throw error;
   }
   await cdp({tabId}, "Page.enable");
