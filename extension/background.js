@@ -148,11 +148,24 @@ async function lentInfo(lend, now = Date.now()) {
   };
 }
 
-/** Each thread's refs on a tab are its own, so one thread's snapshot never renumbers another's. */
-const refsKey = (tabId, thread) => `refs:${tabId}:${thread}`;
-async function forgetRefs(tabId) {
-  const keys = Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith(`refs:${tabId}:`));
-  if (keys.length) await chrome.storage.session.remove(keys);
+/**
+ * Each thread's refs on a tab are its own, so one thread's snapshot never renumbers another's:
+ * refs:<tabId> holds {[thread]: {doc, refs, at}}. Only the REFS_PER_TAB threads that took the latest
+ * snapshots keep theirs, which bounds session storage however many threads use a tab; an older
+ * thread is told to take a new snapshot.
+ */
+const REFS_PER_TAB = 8;
+const forgetRefs = (tabId) => session.remove(`refs:${tabId}`);
+let refsLock = Promise.resolve();
+function saveRefs(tabId, thread, saved) {
+  const next = refsLock.then(async () => {
+    const all = (await session.get(`refs:${tabId}`)) ?? {};
+    all[thread] = {...saved, at: Date.now()};
+    const keep = Object.entries(all).sort(([, a], [, b]) => b.at - a.at).slice(0, REFS_PER_TAB);
+    await session.set(`refs:${tabId}`, Object.fromEntries(keep));
+  });
+  refsLock = next.catch(() => {});
+  return next;
 }
 
 /**
@@ -1107,7 +1120,7 @@ async function snapshot(target, lend, tab) {
   }
   // The origin was checked before the read; a navigation during it would mix in another page.
   if (await documentID(target, lend) !== doc) throw new Error("The page navigated while it was read. Take a new snapshot.");
-  await session.set(refsKey(target.tabId, target.thread), {doc, refs});
+  await saveRefs(target.tabId, target.thread, {doc, refs});
   return {title: tab.title, url: tab.url, truncated, outline: lines.join("\n")};
 }
 
@@ -1180,7 +1193,7 @@ const FRAME_DEPTH = 4;
 // Refs come from the latest snapshot. Refuse to act once the page has navigated or the element no
 // longer matches, so an action approved for one element never lands on another.
 async function resolveRef(target, lend, ref) {
-  const saved = await session.get(refsKey(target.tabId, target.thread));
+  const saved = (await session.get(`refs:${target.tabId}`))?.[target.thread];
   const entry = saved?.refs[ref];
   if (!entry) throw new Error(`Unknown ref ${ref}. Take a new snapshot.`);
   if (await documentID(target, lend) !== saved.doc) throw new Error("The page changed since the snapshot. Take a new snapshot.");

@@ -34,6 +34,17 @@ check("status names it as this thread's default", (await api('/status', A)).tab?
   check("B's ref names B's", (await call(B, 'describe', { ref: refB })).result?.name === 'Press me')
   await page('Runtime.evaluate', { expression: `document.getElementById('extra').remove()` })
 }
+// Only the 8 threads with the latest snapshots keep refs on a tab, however many threads use it.
+{
+  const many = Array.from({ length: 9 }, (_, i) => `T-00000000-0000-0000-0000-0000000001${String(i).padStart(2, '0')}`)
+  const refs: (string | undefined)[] = []
+  for (const t of many) refs.push(refOf((await call(t, 'snapshot')).result, /button "Press me"/))
+  const kept = await ev(`chrome.storage.session.get('refs:${first}').then(r => Object.keys(r['refs:${first}'] ?? {}).length)`)
+  check('a tab keeps refs for at most 8 threads', kept === 8, kept)
+  check('the oldest is told to take a new snapshot', /Unknown ref/.test((await call(many[0], 'describe', { ref: refs[0] })).error ?? ''))
+  check('the newest keeps its refs', (await call(many[8], 'describe', { ref: refs[8] })).result?.name === 'Press me')
+  await call(B, 'snapshot')
+}
 
 // A second lent tab: the first stays lent, and calls must name one.
 await showTab(SECOND)
