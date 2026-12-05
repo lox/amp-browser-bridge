@@ -1344,9 +1344,10 @@ async function candidatePoints(target, node, view) {
 /**
  * Scrolls a node into view and returns an uncovered point in it, retrying briefly so closing dialogs
  * or transitions can finish. Refuses unless what is on top is the node itself (or its plain label),
- * naming the covering element so the agent knows what is in the way.
+ * naming the covering element so the agent knows what is in the way. Only mouse clicks need the
+ * additional label-listener guard; other callers focus or update the resolved control directly.
  */
-async function uncovered(target, backendNodeId, ref) {
+async function uncovered(target, backendNodeId, ref, forClick = false) {
   let blocker = "";
   // A frame in another process measures from its own corner, where its <iframe> is in the page
   // around it; that <iframe> must be on top there too, or the input lands on whatever covers it.
@@ -1403,7 +1404,7 @@ async function uncovered(target, backendNodeId, ref) {
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
       let ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
       // Native input hits don't redirect activation through a label's potentially different ancestors.
-      if (ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
+      if (forClick && ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
         if (recordBlocker && !blocker) {
           const who = await describeNodeBrief(target, hit.backendNodeId);
@@ -1750,7 +1751,7 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
   } else {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);
     // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
-    ({x, y} = await uncovered(at, backendNodeId, ref));
+    ({x, y} = await uncovered(at, backendNodeId, ref, true));
     cross = !!at.cross;
   }
   // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,

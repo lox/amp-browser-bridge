@@ -141,6 +141,26 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('label fallback permits a shared non-tabbable structural group, not just dialogs', structural.result && /checkbox "Shared row label" \(checked\)/.test((await call(A, 'snapshot')).result.outline), structural)
   const shadowLabel = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shadow form option"/) })
   check('label fallback crosses a closed shadow root to a shared structural focus host', shadowLabel.result && /checkbox "Shadow form option" \(checked\)/.test((await call(A, 'snapshot')).result.outline), shadowLabel)
+  const fields = (await call(A, 'snapshot')).result
+  const fieldRef = refOf(fields, /textbox "Covered field"/), selectRef = refOf(fields, /combobox "Covered choice"/)
+  const fieldClick = await call(A, 'click', { ref: fieldRef })
+  check('clicking a covering field label still refuses the dialog listener', /covers/.test(fieldClick.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), fieldClick)
+  for (const [tool, args, expected] of [
+    ['fill', { value: 'filled' }, 'filled'],
+    ['type', { text: 'typed' }, 'typed'],
+    ['press', { key: '!' }, 'typed!'],
+  ] as const) {
+    const r = await call(A, tool, { ref: fieldRef, ...args })
+    const value = await evaluate(pg, 'document.getElementById("labelled-field").value')
+    check(`${tool} focuses the label-covered field without clicking through its dialog`, r.result && value === expected && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), { r, value })
+  }
+  const choice = await call(A, 'select', { ref: selectRef, value: 'b' })
+  check('select updates a label-covered choice without clicking through its dialog', choice.result && (await evaluate(pg, 'document.getElementById("labelled-select").value')) === 'b' && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), choice)
+  const beforeOverlay = await evaluate(pg, 'document.getElementById("labelled-field").value')
+  await evaluate(pg, 'document.getElementById("overlay").style.display = "block"')
+  const fieldCovered = await call(A, 'fill', { ref: fieldRef, value: 'blocked' })
+  check('direct-focus operations still reject unrelated overlays', /covers/.test(fieldCovered.error ?? '') && (await evaluate(pg, 'document.getElementById("labelled-field").value')) === beforeOverlay, fieldCovered)
+  await evaluate(pg, 'document.getElementById("overlay").style.display = "none"')
 }
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)

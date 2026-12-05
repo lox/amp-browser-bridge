@@ -34,4 +34,8 @@ sr.innerHTML = `<a href="#nested" style="position:absolute;left:0;right:0;bottom
 document.getElementById('shadow-form').attachShadow({mode: 'closed'}).innerHTML = `
 <div style="position:relative;height:22px"><input type="checkbox" id="shadow-option" style="width:1px;height:1px;margin:5px 0 0 5px;opacity:0"><div style="position:absolute;left:0;top:0;width:22px;height:22px;background:#ccc"></div><label for="shadow-option" style="padding-left:26px">Shadow form option</label></div>`
 </script>
+<div role="dialog" tabindex="-1" onclick="event.preventDefault();document.getElementById('out').textContent='Field dialog got a click'">
+<div style="position:relative;width:240px;height:24px"><input id="labelled-field" style="width:100%;height:100%;box-sizing:border-box"><label for="labelled-field" style="position:absolute;inset:0">Covered field</label></div>
+<div style="position:relative;width:240px;height:24px"><select id="labelled-select" style="width:100%;height:100%"><option value="a">First</option><option value="b">Second</option></select><label for="labelled-select" style="position:absolute;inset:0">Covered choice</label></div>
+</div>
 <canvas id="pad" width="80" height="40" style="display:block;background:#eef;border:1px solid #36c" onclick="document.getElementById('out').textContent='Canvas ' + Math.round(event.offsetX) + ',' + Math.round(event.offsetY)"></canvas>
