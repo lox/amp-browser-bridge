@@ -27,7 +27,7 @@ await showTab(FIRST)
 await message({ action: 'lend', tabId: first })
 check('A uses the lent tab', (await urlOf(A, first)) === FIRST)
 check('…and so does B, at the same time', (await urlOf(B, first)) === FIRST)
-check('a call that names no tab is refused, even with one tab lent', /Pass tab/.test((await call(A, 'snapshot')).error ?? ''))
+check('with one tab lent, a call naming none (an older plugin) uses it', (await call(A, 'snapshot')).result?.url === FIRST)
 
 // Each thread's refs are its own: B's snapshot of a changed page doesn't renumber A's.
 {
@@ -62,6 +62,8 @@ check('both sit in one green Amp group', (await groupOf(first)) >= 0 && (await g
 check('A uses the second tab', (await urlOf(A, second)) === SECOND)
 check('B uses the first', (await urlOf(B, first)) === FIRST)
 check('B can use the tab A used too', (await urlOf(B, second)) === SECOND)
+check('with two lent, a call naming no tab is refused', /Pass tab/.test((await call(A, 'snapshot')).error ?? ''))
+check('…and status has no single lent tab', (await api('/status', A)).tab === null)
 
 // Access belongs to one tab.
 await message({ action: 'access', tabId: first, access: 'read' })
@@ -152,6 +154,12 @@ await typeIn(first)
 check('the allowance names the site and thread', dialogs.length === 1 && dialogs[0].options[1] === `Allow on ${PAGE} for this thread`, dialogs[0]?.options)
 check('…and covers another Amp tab on that site', !!(await typeIn(second)).ok && dialogs.length === 1, dialogs.length)
 check('another thread asks for itself', !!(await typeIn(second, B)).ok && dialogs.length === 2, dialogs.length)
+await message({ action: 'stop', tabId: first })
+await message({ action: 'stop', tabId: second })
+check('nothing lent', (await ampTabs()).length === 0)
+// Two tabs lent at once in a window with no Amp group start only one group.
+await Promise.all([message({ action: 'lend', tabId: first }), message({ action: 'lend', tabId: second })])
+check('two tabs lent at once share one Amp group', (await groupOf(first)) >= 0 && (await groupOf(first)) === (await groupOf(second)), [await groupOf(first), await groupOf(second)])
 await message({ action: 'stop', tabId: first })
 await message({ action: 'stop', tabId: second })
 check('nothing lent at the end', (await ampTabs()).length === 0)

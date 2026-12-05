@@ -17,7 +17,12 @@ await message({ action: 'lend', tabId: tabId })
 const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
 const st = await lent()
 check('a new lend allows actions, limited to its site', st?.url === `${PAGE}/` && st.access === 'site' && st.site === PAGE && st.opened_by_amp === false, st)
-check('a call that names no tab is refused', /Pass tab/.test((await callTool(A, 'snapshot')).error ?? ''))
+// Plugins from before shared Amp tabs leave out tab and read status.tab; with one tab lent, both still work.
+check('an older plugin: a call naming no tab uses the one lent tab', (await callTool(A, 'snapshot')).result?.url === `${PAGE}/`)
+{
+  const old = (await api('/status', null)).tab
+  check('an older plugin: status.tab describes the one lent tab', old?.url === `${PAGE}/` && old.allow_actions === true && old.any_origin === false, old)
+}
 await message({ action: 'access', tabId, access: 'read' })
 
 let snap = (await call(A, 'snapshot')).result

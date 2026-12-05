@@ -189,6 +189,6 @@ To try the extension locally on 127.0.0.1 without an Amp account:
 3. Open any web page, click the extension's toolbar icon, and click "Lend this tab".
 4. Read the page as an Amp thread would:
    bun scripts/call.ts snapshot
-   Requests and responses are end-to-end encrypted with BROWSER_BRIDGE_KEY. It uses the newest lent tab; pass "tab" in the JSON arguments to pick another. Other tools: bun scripts/call.ts screenshot, and bun scripts/call.ts click '{"ref":"e1"}' with a ref from the snapshot.
+   Requests and responses are end-to-end encrypted with BROWSER_BRIDGE_KEY. It uses the lent tab; with several lent, pass its id, as in '{"tab":123,"ref":"e1"}'. Other tools: bun scripts/call.ts screenshot, and bun scripts/call.ts click '{"ref":"e1"}' with a ref from the snapshot.
 5. Hand the tab to the user: bun scripts/call.ts handoff '{"message":"Sign in, then click Continue"}'. A card appears on the page; Continue ends it.
 ```

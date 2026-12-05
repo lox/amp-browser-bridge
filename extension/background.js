@@ -153,7 +153,8 @@ async function stillAmp(rec) {
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
   // A record without a group: this Chromium has no tab groups.
   if (tab && (rec.groupId == null || (tab.groupId === rec.groupId && looksAmp(await chrome.tabGroups.get(tab.groupId).catch(() => null))))) return tab;
-  if (!pending.has(rec.tabId)) await endTab(rec.tabId, {ungroup: false, reason: "The user took the tab back."});
+  // Not awaited: callers such as beginHandoff hold the state lock that endTab needs.
+  if (!pending.has(rec.tabId)) endTab(rec.tabId, {ungroup: false, reason: "The user took the tab back."}).catch(() => {});
   return null;
 }
 
@@ -219,12 +220,18 @@ async function bridgeStatus(thread = "") {
     const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
     if (info) tabs.push(info);
   }
+  const canOpen = await openingAllowed();
+  const lent = tabs.filter((t) => !t.opened_by_amp);
   return {
     handoff: await handoffStatus(thread),
     extension_connected: true,
     // Every Amp tab, newest first; any thread may use any of them.
     tabs,
-    can_open_tabs: await openingAllowed(),
+    can_open_tabs: canOpen,
+    // For plugins from before shared Amp tabs, which the Web Store may update this extension ahead
+    // of: the one lent tab, and the tabs Amp opened.
+    tab: lent.length === 1 ? {title: lent[0].title, url: lent[0].url, site: lent[0].site, allow_actions: lent[0].access !== "read", any_origin: lent[0].access === "any"} : null,
+    agent_tabs: {enabled: canOpen, tabs: tabs.filter((t) => t.opened_by_amp).map(({tab, title, url}) => ({tab, title, url}))},
   };
 }
 
@@ -250,8 +257,13 @@ async function routeRequest(req) {
       call = JSON.parse(req.body);
     } catch {}
     if (!call || typeof call.tool !== "string") return jsonResponse(400, {error: "Expected {tool, args}."});
-    const args = call.args ?? {};
-    // Every call names its tab, so lending another tab never changes where a call lands.
+    let args = call.args ?? {};
+    // Every call names its tab, so lending another tab never changes where a call lands. Plugins
+    // from before shared Amp tabs leave it out for the lent tab, which works while only one is lent.
+    if (call.tool !== "open_tab" && args.tab == null) {
+      const lent = Object.values(await getAmpTabs()).filter((r) => !r.opened);
+      if (lent.length === 1) args = {...args, tab: lent[0].tabId};
+    }
     if (call.tool !== "open_tab" && !Number.isInteger(args.tab)) {
       return jsonResponse(400, {error: "Pass tab: the id of an Amp tab, from browser_status (tabs the user lent and tabs Amp opened) or browser_open_tab."});
     }
@@ -2146,19 +2158,30 @@ async function isAmpGroup(groupId) {
   return Object.values(await getAmpTabs()).some((r) => r.groupId === groupId);
 }
 
-/** Puts a tab in its window's Amp group, starting one (collapsed, if asked) when the window has none. */
-async function joinAmpGroup(tab, collapsed) {
-  for (const rec of Object.values(await getAmpTabs())) {
-    if (rec.tabId === tab.id) continue;
-    const group = rec.groupId >= 0 ? await chrome.tabGroups.get(rec.groupId).catch(() => null) : null;
-    if (group?.windowId !== tab.windowId || !looksAmp(group)) continue;
-    await chrome.tabs.group({tabIds: [tab.id], groupId: group.id});
-    if (!collapsed) await chrome.tabGroups.update(group.id, {collapsed: false});
-    return group.id;
-  }
-  const groupId = await chrome.tabs.group({tabIds: [tab.id], createProperties: {windowId: tab.windowId}});
-  await chrome.tabGroups.update(groupId, {title: GROUP_TITLE, color: "green", collapsed});
-  return groupId;
+/** The Amp group each window got, as soon as it is made, before any tab record names it. */
+const groupOfWindow = new Map();
+let groupLock = Promise.resolve();
+/**
+ * Puts a tab in its window's Amp group, starting one (collapsed, if asked) when the window has none.
+ * One at a time, so two tabs lent or opened at once never start two groups in one window.
+ */
+function joinAmpGroup(tab, collapsed) {
+  const next = groupLock.then(async () => {
+    const ids = [groupOfWindow.get(tab.windowId), ...Object.values(await getAmpTabs()).filter((r) => r.tabId !== tab.id).map((r) => r.groupId)];
+    for (const id of ids) {
+      const group = id >= 0 ? await chrome.tabGroups.get(id).catch(() => null) : null;
+      if (group?.windowId !== tab.windowId || !looksAmp(group)) continue;
+      await chrome.tabs.group({tabIds: [tab.id], groupId: group.id});
+      if (!collapsed) await chrome.tabGroups.update(group.id, {collapsed: false});
+      return group.id;
+    }
+    const groupId = await chrome.tabs.group({tabIds: [tab.id], createProperties: {windowId: tab.windowId}});
+    await chrome.tabGroups.update(groupId, {title: GROUP_TITLE, color: "green", collapsed});
+    groupOfWindow.set(tab.windowId, groupId);
+    return groupId;
+  });
+  groupLock = next.catch(() => {});
+  return next;
 }
 
 /** The site a tab is on: its scheme and registrable domain, by Chrome's own public suffix list, or its origin. */
@@ -2169,7 +2192,11 @@ async function siteOf(tabId) {
   return {site: domain ? `${page.protocol}//${domain}` : page.origin, domain};
 }
 
-async function lend(tabId) {
+/**
+ * Lends a tab: moves it into its window's Amp group, or with adopt, takes a tab the user dragged
+ * into that group as it is, if it is still there.
+ */
+async function lend(tabId, {adopt = null} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
   if (running.get(tabId) > 0) throw new Error("Amp is using this tab right now. Try again in a moment.");
@@ -2179,7 +2206,14 @@ async function lend(tabId) {
     await attach(tabId);
     const {site, domain} = await siteOf(tabId);
     let {groupId = null, previousGroup = null} = previous ?? {};
-    if (!previous) {
+    if (adopt != null) {
+      groupId = adopt;
+      // The user may have dragged it out again while the debugger attached.
+      if ((await chrome.tabs.get(tabId).catch(() => null))?.groupId !== adopt) {
+        await chrome.debugger.detach({tabId}).catch(() => {});
+        throw new Error("The tab left the Amp group.");
+      }
+    } else if (!previous) {
       // Chrome deletes a group when its last tab leaves, so remember enough to recreate it. A tab
       // dragged into the Amp group has no earlier group to go back to.
       const before = tab.groupId >= 0 ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
@@ -2201,6 +2235,9 @@ async function lend(tabId) {
     pending.delete(tabId);
   }
   await forgetRefs(tabId);
+  // A move out of the group while lending was ignored as the extension's own; check for one now.
+  const rec = (await getAmpTabs())[tabId];
+  if (rec?.groupId != null && (await chrome.tabs.get(tabId).catch(() => null))?.groupId !== rec.groupId) return endTab(tabId, {ungroup: false, reason: "The user took the tab back."});
   await badge();
 }
 
@@ -2441,8 +2478,19 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 self.addEventListener("online", async () => {
   if (!socket && !(await session.get("displaced"))) connect();
 });
-// Earlier versions kept Amp's own tabs here; Amp tabs now live in session storage.
-chrome.storage.local.remove("agentTabs");
+// Earlier versions kept the tabs Amp opened in agentTabs. Those still in their green Amp group
+// leave it as normal tabs, since nothing tracks them now; Amp tabs live in session storage.
+(async () => {
+  const {agentTabs} = await chrome.storage.local.get("agentTabs");
+  if (!agentTabs) return;
+  const current = await getAmpTabs();
+  for (const [tabId, rec] of Object.entries(agentTabs)) {
+    if (current[tabId] || !(rec.groupId >= 0)) continue;
+    const tab = await chrome.tabs.get(Number(tabId)).catch(() => null);
+    if (tab?.groupId === rec.groupId && looksAmp(await chrome.tabGroups.get(rec.groupId).catch(() => null))) await chrome.tabs.ungroup(tab.id).catch(() => {});
+  }
+  await chrome.storage.local.remove("agentTabs");
+})();
 
 chrome.debugger.onDetach.addListener(async ({tabId}, reason) => {
   // Its frames' sessions went with it.
@@ -2472,9 +2520,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, change) => {
     // Checked against the tab as it is now, since this event may predate the lend that grouped it.
     const now = await chrome.tabs.get(tabId).catch(() => null);
     if (rec.groupId != null && now && now.groupId !== rec.groupId) await endTab(tabId, {ungroup: false, reason: "The user took the tab back."});
-  } else if (await isAmpGroup(change.groupId)) {
-    // Dragged into it: the user lends the tab.
-    await lend(tabId).catch(() => {});
+  } else if (change.groupId >= 0) {
+    // Dragged into it: the user lends the tab, if it is still there and the group is the Amp group.
+    const now = await chrome.tabs.get(tabId).catch(() => null);
+    if (now?.groupId === change.groupId && (await isAmpGroup(change.groupId))) await lend(tabId, {adopt: change.groupId}).catch(() => {});
   }
 });
 

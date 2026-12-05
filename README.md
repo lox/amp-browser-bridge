@@ -51,7 +51,7 @@ Amp tabs are shared: any thread can use any of them, and each thread keeps its o
 
 The popup has two parts. **This tab**, for the tab you opened it on:
 
-- **Lend this tab**, or once it's an Amp tab, **Stop lending** (or **Close tab** for a tab Amp opened), and **Continue** while Amp waits for you there.
+- **Lend this tab**, or once it's an Amp tab, **Stop lending** (or **Close tab** for a tab Amp opened), and **Continue** while Amp waits for you there. **Keep this tab** turns a tab Amp opened into a lent tab, and **Lend on this site** appears when you have taken a site-limited tab to another site.
 - What Amp may do there: **Read only**, only this site (the default for a tab you lend), or **Any site** (the default for a tab Amp opens). Amp still asks before each action, with an option to allow that site for the thread.
 - Which thread used the tab last.
 
