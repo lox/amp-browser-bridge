@@ -157,6 +157,11 @@ const cardLeft = (await page('Runtime.evaluate', { expression: '!!document.getEl
 check('aborted handoff tool cancels and removes the card', cr.err && cardLeft === false, { cr, cardLeft })
 
 // "Allow on <site> for this thread" doesn't carry over to another site.
+{
+  const n = dialogs.length
+  const off = await run('browser_navigate', { url: 'http://localhost:8765/' })
+  check('navigating off a site-limited tab is refused before the user is asked', /limited to http:\/\/127.0.0.1:8765/.test(off.err ?? '') && dialogs.length === n, off)
+}
 await access('any')
 answer = 'Allow once'
 const n0 = dialogs.length

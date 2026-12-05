@@ -119,7 +119,7 @@ async function tabInfo(rec, now = Date.now()) {
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
   if (!tab) return null;
   return {
-    tab: rec.tabId, title: tab.title || "", url: tab.url || "", access: rec.access, site: rec.site, opened_by_amp: !!rec.opened,
+    tab: rec.tabId, title: tab.title || "", url: tab.url || "", access: rec.access, site: rec.site, domain: rec.domain || "", opened_by_amp: !!rec.opened,
     last_used_by: rec.lastUsed?.thread ?? null, ...(rec.lastUsed ? {idle_seconds: Math.round((now - rec.lastUsed.at) / 1000)} : {}),
   };
 }

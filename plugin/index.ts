@@ -49,7 +49,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   // Don't ask the user to approve something the extension will refuse anyway.
   const { extension_connected, tabs = [], can_open_tabs } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
-  type AmpTab = { tab: number; site: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
+  type AmpTab = { tab: number; site: string; domain?: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
   let tab: AmpTab | undefined
   if (tool === 'open_tab') {
     if (!can_open_tabs) throw new Error('The user has not let Amp open tabs. Ask them to turn on "Let Amp open tabs" in the extension popup, or to lend a tab.')
@@ -69,6 +69,11 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     // The extension refuses these too; say so before asking the user to approve.
     if (url.hostname === 'chromewebstore.google.com' || (url.hostname === 'chrome.google.com' && /^\/webstore(\/|$)/.test(url.pathname))) {
       throw new Error("Chrome never lets extensions control Chrome Web Store pages (chromewebstore.google.com and chrome.google.com/webstore), so Amp can't open or use this page, now or on a retry. Ask the user to do this step in Chrome by hand.")
+    }
+    // The extension refuses another site on a tab limited to one; say so before asking the user.
+    if (tab?.access === 'site' && tab.domain != null) {
+      const on = tab.domain ? url.protocol === new URL(tab.site).protocol && (url.hostname === tab.domain || url.hostname.endsWith(`.${tab.domain}`)) : url.origin === tab.site
+      if (!on) throw new Error(`Tab ${tab.tab} is limited to ${tab.site}. Ask the user to choose Any site for it in the extension popup.`)
     }
   } else {
     // Without a ref (press on whatever has focus), describe returns only the page's URL.
