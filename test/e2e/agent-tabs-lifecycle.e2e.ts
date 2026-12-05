@@ -151,8 +151,8 @@ check('dragged out of the group: still open', await exists(t5))
   // The user takes it to another site by hand; Amp can't read it there.
   await ev(`chrome.tabs.update(${t7}, {url: 'http://localhost:8765/'})`)
   await until(async () => (await ev(`chrome.tabs.get(${t7}).then(t => t.status === 'complete' && t.url.startsWith('http://localhost'))`)) === true)
-  await message({ action: 'lend', tabId: t7, keep: true })
-  // A second Keep click, sent before the popup redraws, must not move the site either.
+  // Two Keep clicks at once, the second before the popup redraws, must not move the site either.
+  await Promise.all([message({ action: 'lend', tabId: t7, keep: true }), message({ action: 'lend', tabId: t7, keep: true })])
   await message({ action: 'lend', tabId: t7, keep: true })
   const kept = (await ampTabs()).find((t) => t.tab === t7)
   check('keeping a read only opened tab keeps it, read only, on its site', kept?.opened_by_amp === false && kept.access === 'read' && kept.site === PAGE, kept)

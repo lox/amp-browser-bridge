@@ -2198,7 +2198,7 @@ async function siteOf(tabId) {
  * Lends a tab: moves it into its window's Amp group, or with adopt, takes a tab the user dragged
  * into that group as it is, if it is still there.
  */
-async function lend(tabId, {adopt = null} = {}) {
+async function lend(tabId, {adopt = null, keep = false} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
   if (running.get(tabId) > 0) throw new Error("Amp is using this tab right now. Try again in a moment.");
@@ -2227,13 +2227,20 @@ async function lend(tabId, {adopt = null} = {}) {
     // Actions start allowed on this site, since the plugin asks before each one. Lending a tab
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
-    await updateAmpTabs((tabs) => void (tabs[tabId] = {
-      tabId, opened: false,
-      // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
-      access: !previous ? "site" : !previous.opened || previous.access === "read" ? previous.access : "site",
-      ...(previous?.opened && previous.access !== "any" ? {site: previous.site, domain: previous.domain} : {site, domain}),
-      lentAt: now, lastUsed: previous?.lastUsed ?? null, touched: now, groupId, previousGroup,
-    }));
+    // Decided on the record as it is now, under its lock, so overlapping requests see each other.
+    await updateAmpTabs((tabs) => {
+      const cur = tabs[tabId];
+      // Keep this tab only keeps a tab Amp opened: once kept, another Keep changes nothing, and
+      // only Lend on this site moves a lent tab's site.
+      if (keep && !cur?.opened) return;
+      tabs[tabId] = {
+        tabId, opened: false,
+        // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
+        access: !cur ? "site" : !cur.opened || cur.access === "read" ? cur.access : "site",
+        ...(cur?.opened && cur.access !== "any" ? {site: cur.site, domain: cur.domain} : {site, domain}),
+        lentAt: now, lastUsed: cur?.lastUsed ?? null, touched: now, groupId, previousGroup,
+      };
+    });
     // Session storage dies with a reload; this local record lets startup undo exactly this grouping.
     if (groupId != null) await updateAmpGroups((groups) => void (groups[tabId] = {tabId, groupId, previousGroup}));
   } finally {
@@ -2560,9 +2567,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await connect();
       return {};
     }
-    // Keep this tab only keeps a tab Amp opened; a second click once it is kept does nothing,
-    // so only Lend on this site moves a lent tab's site.
-    if (message.action === "lend" && !(message.keep && !(await getAmpTabs())[message.tabId]?.opened)) await lend(message.tabId);
+    if (message.action === "lend") await lend(message.tabId, {keep: !!message.keep});
     if (message.action === "stop") await stop(Number(message.tabId));
     if (message.action === "access") await setAccess(Number(message.tabId), message.access);
     if (message.action === "openTabs") await setOpeningAllowed(!!message.enabled);
