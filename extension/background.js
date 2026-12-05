@@ -2202,12 +2202,13 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
   if (running.get(tabId) > 0) throw new Error("Amp is using this tab right now. Try again in a moment.");
-  // Keep this tab only keeps a tab Amp opened; on any other tab it does nothing at all.
-  if (keep && !(await getAmpTabs())[tabId]?.opened) return;
   pending.add(tabId);
   let kept = true;
   try {
     const previous = (await getAmpTabs())[tabId];
+    // Keep this tab only keeps a tab Amp opened; on any other tab it does nothing at all. Checked
+    // on the record the grouping below goes by, so a tab taken back meanwhile is never regrouped.
+    if (keep && !previous?.opened) return void (kept = false);
     await attach(tabId);
     const {site, domain} = await siteOf(tabId);
     let {groupId = null, previousGroup = null} = previous ?? {};
