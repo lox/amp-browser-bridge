@@ -76,6 +76,10 @@ for (const script of scripts) {
     delete childEnv.BROWSER_BRIDGE_URL
     delete childEnv.BROWSER_BRIDGE_TOKEN
     delete childEnv.AMP_BROWSER_BRIDGE_ROLE
+    delete childEnv.AMP_BROWSER_BRIDGE_HOME
+    delete childEnv.AMP_BROWSER_BRIDGE_NAME
+    // Scripts play a runner unless they say otherwise; the plugin words its advice for orbs.
+    delete childEnv.AMP_ORB
     const run = Bun.spawn(['bun', join(import.meta.dir, script)], { cwd: root, env: childEnv, stdout: 'inherit', stderr: 'inherit' })
     const timer = setTimeout(() => run.kill(), 240_000)
     const code = await run.exited

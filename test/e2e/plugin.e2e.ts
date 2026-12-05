@@ -1,10 +1,10 @@
 // Runs the real plugin against the blind reflector: tool registration, approval dialogs, per-site
 // allowances, screenshot inline fallback, and handoff polling and cancelling.
-import { PAGE, cdp, check, done, evaluate, message, pageTarget, pair, readSetupKey, showTab, trustedClick, until, wakeWorker } from './lib'
+import { PAGE, cdp, check, done, evaluate, message, pageTarget, pair, readOrbsKey, showTab, trustedClick, until, wakeWorker } from './lib'
 
 const { send: sw } = await wakeWorker()
 await pair()
-process.env.BROWSER_BRIDGE_KEY = await readSetupKey()
+process.env.BROWSER_BRIDGE_KEY = await readOrbsKey()
 
 const plugin = (await import('../../plugin/index')).default
 const tools = new Map<string, any>()

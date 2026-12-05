@@ -103,11 +103,22 @@
     return {gate: base64url(gateBytes), auth, psk};
   }
 
+  /**
+   * From the address's own random secret: reg, which registers this browser's address with the
+   * reflector, and addr, its SHA-256, which the address carries.
+   */
+  async function deriveAddress(secret) {
+    if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error("Invalid address secret.");
+    const reg = base64url(await hkdf(fromBase64url(secret), ROOT_SALT, "reg", 32));
+    const addr = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(reg))));
+    return {reg, addr};
+  }
+
   const bannerMac = (auth, connId, bPk) => hmacBase64url(auth, `${BANNER_CONTEXT}|${connId}|${bPk}`);
 
-  async function derivePairKeys(dh, psk, connId, reqId, cPk, bPk) {
-    const salt = `${REQ_CONTEXT}|${connId}|${reqId}|${cPk}|${bPk}`;
-    const okm = await hkdf(concat(dh, psk), salt, KEYS_INFO, 88);
+  async function derivePairKeys(dh, psk, connId, reqId, cPk, bPk, context = REQ_CONTEXT, info = KEYS_INFO) {
+    const salt = `${context}|${connId}|${reqId}|${cPk}|${bPk}`;
+    const okm = await hkdf(concat(dh, psk), salt, info, 88);
     const [reqKey, resKey] = await Promise.all([
       crypto.subtle.importKey("raw", okm.slice(0, 32), "AES-GCM", false, ["decrypt"]),
       crypto.subtle.importKey("raw", okm.slice(44, 76), "AES-GCM", false, ["encrypt"]),
@@ -115,12 +126,71 @@
     return {reqKey, reqIv: okm.slice(32, 44), resKey, resIv: okm.slice(76, 88)};
   }
 
+  // ---- Paired machines (v4); plugin/crypto.ts explains the scheme. ----
+  const V4_REQ = "amp-browser-bridge-v4|req";
+  const V4_KEYS = "amp-browser-bridge-v4|keys";
+  const V4_MACHINE = "amp-browser-bridge-v4|machine";
+  const V4_PROOF = "amp-browser-bridge-v4|proof";
+  const V4_CODE = "amp-browser-bridge-v4|code";
+  const P256 = {name: "ECDH", namedCurve: "P-256"};
+
+  /** A new long-term identity (or a machine key Chrome hands out): the private JWK to store. */
+  async function generateIdentity() {
+    const pair = await crypto.subtle.generateKey(P256, true, ["deriveBits"]);
+    return crypto.subtle.exportKey("jwk", pair.privateKey);
+  }
+
+  /** The uncompressed public key of a private JWK, base64url, as machines send theirs. */
+  function publicKeyOf(jwk) {
+    return base64url(concat(new Uint8Array([4]), fromBase64url(jwk.x), fromBase64url(jwk.y)));
+  }
+
+  async function loadIdentity(jwk) {
+    const privateKey = await crypto.subtle.importKey("jwk", {kty: "EC", crv: "P-256", d: jwk.d, x: jwk.x, y: jwk.y}, P256, false, ["deriveBits"]);
+    const y = fromBase64url(jwk.y);
+    // Compressed, so the address stays short: 02 or 03 for y's parity, then x.
+    const pk = concat(new Uint8Array([y[31] & 1 ? 3 : 2]), fromBase64url(jwk.x));
+    return {privateKey, pk};
+  }
+
+  async function ecdh(privateKey, publicKeyB64) {
+    const peer = await crypto.subtle.importKey("raw", fromBase64url(publicKeyB64), P256, false, []);
+    return new Uint8Array(await crypto.subtle.deriveBits({name: "ECDH", public: peer}, privateKey, 256));
+  }
+
+  const relaySuffix = (relay) => {
+    const norm = relay ? normalizeRelay(relay) : DEFAULT_RELAY;
+    return norm === DEFAULT_RELAY ? "" : `@${norm}`;
+  };
+  const addressBody = (gate, identity) => base64url(concat(fromBase64url(gate), identity.pk));
+  /** Lets a machine find this browser and ask to pair; not a credential. */
+  const formatAddress = (gate, identity, relay) => `abb2a_${addressBody(gate, identity)}${relaySuffix(relay)}`;
+  /** The orbs credential: the address plus the private key of the machine entry "Orbs". */
+  const formatOrbsKey = (gate, identity, relay, machineKey) => `abb2o_${addressBody(gate, identity)}${machineKey}${relaySuffix(relay)}`;
+
+  /** The machine's pairing key: HKDF(ECDH(B, M)). */
+  async function machinePsk(identity, machinePk) {
+    return hkdf(await ecdh(identity.privateKey, machinePk), V4_MACHINE, "psk", 32);
+  }
+
+  async function pairingCode(identity, machinePk) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", concat(encoder.encode(`${V4_CODE}|`), identity.pk, fromBase64url(machinePk))));
+    const n = String(new DataView(h.buffer).getUint32(0) % 1_000_000).padStart(6, "0");
+    return `${n.slice(0, 3)} ${n.slice(3)}`;
+  }
+
+  async function machineId(machinePk) {
+    return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", fromBase64url(machinePk)))).slice(0, 16);
+  }
+
   /**
    * Creates one WebSocket connection's ephemeral P-256 session. Its private key is non-extractable
    * and lives only in memory for the life of this socket. If the system wall clock jumps backwards,
    * the session permanently expires (`expired: true`) so the caller reconnects and rotates `conn_id`.
+   * A request opens as a paired-machine request (v4, keyed with `identity`) or, from plugins
+   * before pairing, as a request under the old shared key (`legacy: true`).
    */
-  async function createSession(root) {
+  async function createSession(root, identity, reg) {
     const pair = await crypto.subtle.generateKey({name: "ECDH", namedCurve: "P-256"}, false, ["deriveBits"]);
     const bPk = base64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
     const connId = base64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -160,22 +230,39 @@
       if (typeof cPk !== "string" || !/^[A-Za-z0-9_-]{87}$/.test(cPk)) return null;
       if (typeof ct !== "string" || ct.length < 22) return null;
 
-      let dh;
+      let peer, dh;
       try {
-        const peer = await crypto.subtle.importKey("raw", fromBase64url(cPk), {name: "ECDH", namedCurve: "P-256"}, false, []);
+        peer = await crypto.subtle.importKey("raw", fromBase64url(cPk), P256, false, []);
         dh = new Uint8Array(await crypto.subtle.deriveBits({name: "ECDH", public: peer}, pair.privateKey, 256));
       } catch {
         return null;
       }
 
-      const keys = await derivePairKeys(dh, root.psk, connId, reqId, cPk, bPk);
+      const reqAad = encoder.encode(`c2b|${connId}|${reqId}`);
+      const open = async (k) => JSON.parse(decoder.decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: k.reqIv, additionalData: reqAad}, k.reqKey, fromBase64url(ct))));
+      let keys;
       let plain;
-      try {
-        const reqAad = encoder.encode(`c2b|${connId}|${reqId}`);
-        const bytes = await crypto.subtle.decrypt({name: "AES-GCM", iv: keys.reqIv, additionalData: reqAad}, keys.reqKey, fromBase64url(ct));
-        plain = JSON.parse(decoder.decode(bytes));
-      } catch {
-        return null;
+      let legacy = false;
+      // A paired machine's request: keys from ECDH(c, b) and ECDH(c, B), so only this identity reads it.
+      if (identity) {
+        try {
+          const dh2 = new Uint8Array(await crypto.subtle.deriveBits({name: "ECDH", public: peer}, identity.privateKey, 256));
+          keys = await derivePairKeys(concat(dh, dh2), new Uint8Array(0), connId, reqId, cPk, bPk, V4_REQ, V4_KEYS);
+          plain = await open(keys);
+          if (plain?.v !== 4 || typeof plain.machine !== "string" || !/^[A-Za-z0-9_-]{87}$/.test(plain.machine) || typeof plain.proof !== "string") plain = null;
+        } catch {
+          plain = null;
+        }
+      }
+      // Otherwise a plugin from before pairing, under the old shared key.
+      if (!plain) {
+        keys = await derivePairKeys(dh, root.psk, connId, reqId, cPk, bPk);
+        try {
+          plain = await open(keys);
+          legacy = true;
+        } catch {
+          return null;
+        }
       }
 
       if (!plain || typeof plain.at !== "number" || Math.abs(now - plain.at) > REQUEST_WINDOW_MS) return null;
@@ -193,6 +280,13 @@
           path: typeof plain.path === "string" ? plain.path : "/",
           body: typeof plain.body === "string" ? plain.body : "",
         },
+        legacy,
+        // Who the request says it is from; trust it only once checkProof passes with that machine's psk.
+        machine: legacy ? null : {pk: plain.machine, name: typeof plain.name === "string" ? plain.name.slice(0, 60) : ""},
+        async checkProof(psk) {
+          if (legacy) return false;
+          return (await hmacBase64url(psk, `${V4_PROOF}|${connId}|${reqId}|${cPk}`)) === plain.proof;
+        },
         async sealResponse(status, body) {
           const resAad = encoder.encode(`b2c|${connId}|${reqId}`);
           const payload = encoder.encode(JSON.stringify({status, body}));
@@ -204,6 +298,7 @@
 
     return {
       gate: root.gate,
+      reg,
       banner: {conn_id: connId, b_pk: bPk, sig},
       openRequest,
     };
@@ -217,6 +312,15 @@
     formatKey,
     parseKey,
     deriveRoot,
+    deriveAddress,
     createSession,
+    generateIdentity,
+    loadIdentity,
+    publicKeyOf,
+    formatAddress,
+    formatOrbsKey,
+    machinePsk,
+    machineId,
+    pairingCode,
   };
 })();

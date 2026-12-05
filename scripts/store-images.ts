@@ -11,7 +11,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createClient, type BridgeClient } from '../plugin/crypto'
+import { createKeyClient, type BridgeClient } from '../plugin/crypto'
 import { UNPACKED_ID } from '../plugin/extension-id'
 import { DEFAULT_PORT, startRelay } from '../relay/server'
 
@@ -90,8 +90,9 @@ const ask = (message: object) => setup.evaluate(`chrome.runtime.sendMessage(${JS
 
 await ask({ action: 'setRelay', relay: `http://127.0.0.1:${DEFAULT_PORT}` })
 await until('the extension to connect', async () => (await state()).connected)
-const { setupKey } = await ask({ action: 'setupKey' })
-client = createClient(setupKey)
+await ask({ action: 'machineAccess', id: 'orbs', access: 'act' })
+const { orbsKey } = await ask({ action: 'orbsKey' })
+client = createKeyClient(orbsKey)
 
 // ---- The fictional site ----
 
@@ -163,7 +164,7 @@ const setupShot = async (check: string) => {
 }
 frames.push(['screenshot-3-setup.png', frame({
   title: 'Set up in minutes, across orbs and runners',
-  sub: 'Copy one setup key into Amp; end-to-end encrypted with forward secrecy.',
+  sub: 'Pair each machine once, with its own limits; end-to-end encrypted with forward secrecy.',
   url: 'chrome-extension://…/setup.html', tab: 'Set up Amp Browser Bridge',
   page: await setupShot('document.querySelectorAll(".step.ok").length === 3'),
 })])

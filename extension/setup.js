@@ -1,5 +1,5 @@
-// The setup and status checklist. Polls the service worker's state and lets you copy or rotate
-// this browser's setup key (without ever rendering the secret on screen) or point at a custom reflector.
+// The setup and status checklist. Polls the service worker's state and lets you copy
+// this browser's address and orbs key (without ever rendering the secret on screen) or point at a custom reflector.
 const $ = (id) => document.getElementById(id);
 const escape = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A template whose interpolated values are escaped; the literal parts are trusted markup. */
@@ -48,12 +48,23 @@ function render(s) {
   $("resetRelay").classList.toggle("hidden", s.relay === s.defaultRelay);
   if (!editingRelay) $("relayInput").value = s.relay || "";
 
-  if (s.everUsed) {
-    step("amp", "ok", "Amp has connected with this browser's setup key. Copy it if you need to update BROWSER_BRIDGE_KEY, or rotate it to revoke access.");
-  } else {
-    step("amp", "", `Click <b>Copy setup key</b>, then save it as your personal Amp secret <code>BROWSER_BRIDGE_KEY</code> (or ask any Amp thread to set it for you).`);
-  }
-  $("copyKey").classList.toggle("primary", !s.everUsed);
+  const machines = s.machines ?? [];
+  const paired = machines.filter((m) => m.kind === "machine");
+  const orbs = machines.find((m) => m.kind === "orbs");
+  const legacy = machines.find((m) => m.kind === "legacy");
+  const used = paired.length || orbs?.lastUsed;
+  const PAIR = `<b>Runners and other machines</b> pair one by one: click <b>Copy browser address</b> (not a secret) and give it to
+    an Amp thread on that machine. Chrome then asks you to allow it in the toolbar popup.
+    <b>Orbs</b> share the orbs key, a secret: click <b>Copy orbs key</b> and save it as your personal Amp secret
+    <code>BROWSER_BRIDGE_KEY</code>. New machines and orbs start read only; change that under Machines in the popup.`;
+  const OLD = legacy ? `<p>This browser still accepts the old shared setup key, with clicks and typing allowed.
+    Once your machines are paired and orbs use the orbs key, revoke <b>Old shared setup key</b> in the popup.</p>` : "";
+  if (s.pairRequests?.length) step("amp", "wait", html`${s.pairRequests[0].name} is asking to pair. Open the toolbar popup to allow or deny it.`);
+  else if (used) step("amp", "ok", html`Paired: ${[...paired.map((m) => m.name), ...(orbs?.lastUsed ? ["orbs"] : [])].join(", ")}.` + OLD);
+  else if (legacy && s.everUsed) step("amp", "ok", `Amp uses the old shared setup key. ${PAIR}` + OLD);
+  else step("amp", "", PAIR);
+  $("copyAddress").classList.toggle("primary", !used);
+  $("copyKey").classList.toggle("hidden", !legacy);
 
   const TODO_LEND = `Open the page you want help with, click the Amp Browser Bridge icon in Chrome's toolbar
     (pin it from the puzzle-piece menu), and choose <b>Lend this tab</b>. Then ask Amp about it.`;
@@ -89,24 +100,22 @@ $("relayInput").onkeydown = (event) => event.key === "Enter" && saveRelay($("rel
 $("resetRelay").onclick = () => saveRelay("");
 $("reconnect").onclick = () => ask({action: "reconnect"});
 
-$("copyKey").onclick = async () => {
-  const s = await chrome.runtime.sendMessage({action: "setupKey"});
-  if (s.setupKey) {
-    await copyText(s.setupKey);
-    clearTimeout(copyTimer);
-    $("copyNote").textContent = "Copied to clipboard.";
-    copyTimer = setTimeout(() => ($("copyNote").textContent = ""), 2000);
-  }
-  render(s);
-};
-
-$("rotateKey").onclick = async () => {
-  const s = await chrome.runtime.sendMessage({action: "rotateKey"});
-  clearTimeout(copyTimer);
-  $("copyNote").textContent = "Key rotated. Copy the new setup key to Amp.";
-  copyTimer = setTimeout(() => ($("copyNote").textContent = ""), 3000);
-  render(s);
-};
+/** Copies a value the extension hands out, without ever rendering it on the page. */
+function copyButton(id, action, field, note) {
+  $(id).onclick = async () => {
+    const s = await chrome.runtime.sendMessage({action});
+    if (s[field]) {
+      await copyText(s[field]);
+      clearTimeout(copyTimer);
+      $("copyNote").textContent = note;
+      copyTimer = setTimeout(() => ($("copyNote").textContent = ""), 3000);
+    }
+    render(s);
+  };
+}
+copyButton("copyAddress", "address", "address", "Copied. Give it to an Amp thread on the machine to pair.");
+copyButton("copyOrbsKey", "orbsKey", "orbsKey", "Copied. Save it as the secret BROWSER_BRIDGE_KEY.");
+copyButton("copyKey", "setupKey", "setupKey", "Copied.");
 
 ask({action: "state"});
 setInterval(() => ask({action: "state"}), 1500);

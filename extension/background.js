@@ -56,12 +56,15 @@ function withConfigLock(fn) {
   return next;
 }
 
+let loadedIdentity = null;
+
 function ensureConfig() {
   return withConfigLock(async () => {
-    const stored = await chrome.storage.local.get(["bridgeKey", "relay", "everUsed", "key"]);
+    const stored = await chrome.storage.local.get(["bridgeKey", "relay", "everUsed", "key", "identity", "machines"]);
     let bridgeKey = stored.bridgeKey;
     let used = !!stored.everUsed;
-    if (!bridgeKey || bridgeKey.version !== 3 || typeof bridgeKey.secret !== "string") {
+    const hadKey = !!bridgeKey && bridgeKey.version === 3 && typeof bridgeKey.secret === "string";
+    if (!hadKey) {
       bridgeKey = {version: 3, secret: BridgeCrypto.generateSecret()};
       used = false;
       await chrome.storage.local.set({bridgeKey, everUsed: false});
@@ -72,11 +75,205 @@ function ensureConfig() {
     } else if (stored.key) {
       await chrome.storage.local.remove("key");
     }
+    // This browser's long-term identity, which every paired machine's requests are sealed to.
+    let identity = stored.identity;
+    if (!identity?.d) {
+      identity = await BridgeCrypto.generateIdentity();
+      await chrome.storage.local.set({identity});
+    }
+    if (loadedIdentity?.d !== identity.d) loadedIdentity = {d: identity.d, ...(await BridgeCrypto.loadIdentity(identity))};
+    if (!stored.machines) {
+      // First start of a version with pairing. A browser whose shared setup key Amp has used keeps
+      // accepting it, with the access it always had, until the user revokes it; new installs never do.
+      const machines = {orbs: await newOrbsEntry()};
+      if (hadKey && used) machines.legacy = {id: "legacy", kind: "legacy", name: "Old shared setup key", access: "act", pairedAt: Date.now(), lastUsed: null};
+      await chrome.storage.local.set({machines});
+    }
     everUsed = used;
     const relay = stored.relay || BridgeCrypto.DEFAULT_RELAY;
-    return {secret: bridgeKey.secret, relay, everUsed: used};
+    // The address's registration secret, apart from the old shared key, so whoever still holds
+    // that key can never register as this browser's address.
+    let addressSecret = (await chrome.storage.local.get("addressSecret")).addressSecret;
+    if (typeof addressSecret !== "string") {
+      addressSecret = BridgeCrypto.generateSecret();
+      await chrome.storage.local.set({addressSecret});
+    }
+    const {reg, addr} = await BridgeCrypto.deriveAddress(addressSecret);
+    return {secret: bridgeKey.secret, reg, addr, relay, everUsed: used, identity: loadedIdentity};
   });
 }
+
+// ---- Paired machines ----
+//
+// machines (chrome.storage.local) is {[id]: {id, kind, name, pk, access, pairedAt, lastUsed}}: each
+// machine the user allowed, keyed by a hash of its public key. kind is "machine" (paired from
+// its own key), "orbs" (one entry for every orb, whose private key Chrome made and hands out
+// as the orbs key) or "legacy" (the old shared setup key, kept only for browsers that used it).
+// access is "read" (read every Amp tab, change nothing) or "act" (what each tab's own setting
+// allows, with the plugin's prompts). The extension enforces it, so a machine that skips the
+// plugin's prompts still gets no more than its grant.
+// pairRequests (session) holds machines asking to pair; deniedMachines (session) those denied.
+const MAX_PAIR_REQUESTS = 5;
+/** Pairing requests the popup and badge show: those younger than PAIR_REQUEST_TTL_MS. */
+const liveRequests = (requests, now = Date.now()) => Object.values(requests ?? {}).filter((r) => now - r.at <= PAIR_REQUEST_TTL_MS);
+const PAIR_REQUEST_TTL_MS = 10 * 60_000;
+
+async function newOrbsEntry() {
+  const jwk = await BridgeCrypto.generateIdentity();
+  const pk = BridgeCrypto.publicKeyOf(jwk);
+  return {id: "orbs", kind: "orbs", name: "Orbs", pk, key: jwk.d, access: "read", pairedAt: Date.now(), lastUsed: null};
+}
+
+const getMachines = async () => (await chrome.storage.local.get("machines")).machines ?? {};
+let machinesLock = Promise.resolve();
+function updateMachines(change) {
+  const next = machinesLock.then(async () => {
+    const machines = await getMachines();
+    const result = await change(machines);
+    await chrome.storage.local.set({machines});
+    return result;
+  });
+  machinesLock = next.catch(() => {});
+  return next;
+}
+
+/**
+ * Who sent a request: a machine entry, {unpaired} for a machine that proved its key but isn't
+ * allowed, {legacyRevoked} for the old shared key once revoked, or null when the proof fails.
+ * The proof is checked first, and the grant read after it, so a revoke during the check holds.
+ */
+async function identify(opened, identity) {
+  if (opened.legacy) return (await getMachines()).legacy ?? {legacyRevoked: true};
+  const {pk, name} = opened.machine;
+  let psk;
+  try {
+    psk = await BridgeCrypto.machinePsk(identity, pk);
+  } catch {
+    return null;
+  }
+  if (!(await opened.checkProof(psk))) return null;
+  const machines = await getMachines();
+  const known = Object.values(machines).find((m) => m.pk === pk);
+  if (known) return known;
+  if (machines.orbs?.replaced?.includes(pk)) return {orbsReplaced: true};
+  return {unpaired: true, id: await BridgeCrypto.machineId(pk), pk, name: name || "Unnamed machine"};
+}
+
+/** The machine's grant as it is now, or null once revoked or replaced, read in turn with grant changes. */
+function currentGrant(who) {
+  const next = machinesLock.then(async () => {
+    const m = (await getMachines())[who.id];
+    return m && m.kind === who.kind && m.pk === who.pk ? m : null;
+  });
+  machinesLock = next.catch(() => {});
+  return next;
+}
+
+/**
+ * Checks the machine's grant again right before a command's first effect on the browser, after its
+ * setup waits, so a revoke or Read only that lands meanwhile stops it.
+ */
+function admission(who, tool) {
+  return async () => {
+    const grant = await currentGrant(who);
+    if (!grant) throw new Error(`The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`);
+    if (grant.access !== "act" && NEEDS_ACT.has(tool)) throw new Error(READ_ONLY_MACHINE(who));
+  };
+}
+
+/** Tools that need Can act: anything that changes a tab, scrolls it, or opens or closes one. */
+const NEEDS_ACT = new Set([...MUTATING, "scroll", "open_tab", "close_tab"]);
+
+// Pairing requests and denials change together; one at a time, so none is lost.
+let pairLock = Promise.resolve();
+function withPairLock(fn) {
+  const next = pairLock.then(fn);
+  pairLock = next.catch(() => {});
+  return next;
+}
+
+/** Records an unpaired machine's request to pair, for the popup; returns how its pairing stands. */
+async function requestPairing(who, identity) {
+  const code = await BridgeCrypto.pairingCode(identity, who.pk);
+  return withPairLock(async () => {
+  // Allowed while this request waited for the lock: it is that machine now.
+  const paired = Object.values(await getMachines()).find((m) => m.pk === who.pk);
+  if (paired) return {state: "paired", machine: paired};
+  const denied = (await session.get("deniedMachines")) ?? {};
+  if (denied[who.id]) return {state: "denied"};
+  const requests = (await session.get("pairRequests")) ?? {};
+  const now = Date.now();
+  for (const [id, r] of Object.entries(requests)) if (now - r.at > PAIR_REQUEST_TTL_MS) delete requests[id];
+  if (!requests[who.id]) {
+    requests[who.id] = {id: who.id, pk: who.pk, name: who.name, code, at: now};
+    const ids = Object.values(requests).sort((a, b) => b.at - a.at).map((r) => r.id);
+    for (const id of ids.slice(MAX_PAIR_REQUESTS)) delete requests[id];
+  } else {
+    requests[who.id].at = now;
+  }
+  await session.set("pairRequests", requests);
+  await badge();
+  return {state: "pending"};
+  });
+}
+
+function allowMachine(id, access = "read") {
+  return withPairLock(async () => {
+  const requests = (await session.get("pairRequests")) ?? {};
+  const r = requests[id];
+  if (!r) throw new Error("That machine is no longer asking to pair. Ask Amp on it to call browser_status again.");
+  await updateMachines((machines) => {
+    if (Object.values(machines).some((m) => m.pk === r.pk)) return;
+    machines[id] = {id, kind: "machine", name: r.name, pk: r.pk, access: access === "act" ? "act" : "read", pairedAt: Date.now(), lastUsed: null};
+  });
+  delete requests[id];
+  await session.set("pairRequests", requests);
+  await badge();
+  });
+}
+
+function denyMachine(id) {
+  return withPairLock(async () => {
+  const requests = (await session.get("pairRequests")) ?? {};
+  delete requests[id];
+  await session.set("pairRequests", requests);
+  const denied = (await session.get("deniedMachines")) ?? {};
+  denied[id] = Date.now();
+  await session.set("deniedMachines", denied);
+  await badge();
+  });
+}
+
+/** Revoking the orbs entry gives it a new key, so orbs need the new orbs key; any other entry goes. */
+async function revokeMachine(id) {
+  const fresh = id === "orbs" ? await newOrbsEntry() : null;
+  await updateMachines((machines) => {
+    // Orbs still on a replaced key are told to get the new one, rather than asking to pair.
+    if (fresh) machines.orbs = {...fresh, access: machines.orbs?.access ?? "read", replaced: [machines.orbs?.pk, ...(machines.orbs?.replaced ?? [])].filter(Boolean).slice(0, 10)};
+    else delete machines[id];
+  });
+}
+
+async function setMachineAccess(id, access) {
+  if (access !== "read" && access !== "act") throw new Error(`Unknown access: ${access}`);
+  await updateMachines((machines) => {
+    if (!machines[id]) throw new Error("That machine isn't paired.");
+    machines[id].access = access;
+  });
+}
+
+/** Last used, written at most once a minute per machine. */
+async function touchMachine(who) {
+  const now = Date.now();
+  if (who.lastUsed && now - who.lastUsed < 60_000) return;
+  await updateMachines((machines) => {
+    if (machines[who.id]) machines[who.id].lastUsed = now;
+  });
+}
+
+const machineLabel = (who) => (who.kind === "orbs" ? "orbs" : who.kind === "legacy" ? "the old shared setup key" : `“${who.name}”`);
+const READ_ONLY_MACHINE = (who) => `Chrome lets ${machineLabel(who)} read Amp tabs but not change them. Ask the user to choose Can act for it under Machines in the extension popup.`;
+const LEGACY_REVOKED = "This Chrome no longer accepts the old shared setup key (abb1_…). Update the browser-bridge plugin, then: on an orb, ask the user to copy the orbs key (Setup and status → Copy orbs key) and save it as the personal secret BROWSER_BRIDGE_KEY; on any other machine, ask for the browser address (Setup and status → Copy browser address) and call browser_status with it to pair this machine.";
 
 async function focusOrOpenSetup() {
   const url = chrome.runtime.getURL("setup.html");
@@ -170,8 +367,10 @@ async function badge() {
     await chrome.action.setBadgeBackgroundColor({tabId, color: waiting ? "#ea580c" : busy ? "#1d4ed8" : "#111827"}).catch(() => {});
     await chrome.action.setBadgeTextColor({tabId, color: "#ffffff"}).catch(() => {});
   }
-  await chrome.action.setBadgeText({text: waiting ? "WAIT" : ""});
-  if (waiting) await chrome.action.setBadgeBackgroundColor({color: "#ea580c"});
+  // A machine asking to pair waits on you too, in the popup.
+  const pairing = !waiting && liveRequests(await session.get("pairRequests")).length > 0;
+  await chrome.action.setBadgeText({text: waiting ? "WAIT" : pairing ? "PAIR" : ""});
+  if (waiting || pairing) await chrome.action.setBadgeBackgroundColor({color: "#ea580c"});
 }
 
 const WS_CHUNK_CHARS = 48_000;
@@ -194,14 +393,14 @@ function sendSealedResponse(ws, relayId, ct) {
   rawSend(ws, {type: "res", relay_id: relayId, done: true});
 }
 
-async function handoffStatus(thread) {
+async function handoffStatus(thread, owner) {
   if (!thread) return null;
   const [handoffs, latestMap] = await Promise.all([getHandoffs(), session.get("latestHandoff")]);
-  const active = Object.values(handoffs).filter((h) => h.thread === thread).sort((a, b) => b.started - a.started)[0];
+  const active = Object.values(handoffs).filter((h) => h.thread === thread && h.owner === owner).sort((a, b) => b.started - a.started)[0];
   if (active) {
     return {state: "waiting", message: active.message, started: new Date(active.started).toISOString(), tab: active.tabId};
   }
-  const h = latestMap?.[thread];
+  const h = latestMap?.[`${owner} ${thread}`];
   if (!h) return null;
   const state = !h.outcome ? "waiting" : h.outcome.result?.continued ? "continued" : "ended";
   return {
@@ -213,20 +412,23 @@ async function handoffStatus(thread) {
   };
 }
 
-async function bridgeStatus(thread = "") {
+async function bridgeStatus(thread = "", who = null) {
   const now = Date.now();
   const tabs = [];
   for (const rec of byLentAt(await getAmpTabs())) {
     const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
     if (info) tabs.push({...info, openedBy: rec.opened ? rec.openedBy : null});
   }
+  // The tabs' and the user's own settings; machine.access says what this machine may do on top.
   const canOpen = await openingAllowed();
   const lent = tabs.filter((t) => !t.opened_by_amp);
   // Older plugins reuse an approval only in the calling thread's own tabs, so list only those.
   const own = tabs.filter((t) => t.opened_by_amp && t.openedBy === thread);
   return {
-    handoff: await handoffStatus(thread),
+    handoff: await handoffStatus(thread, who?.id),
     extension_connected: true,
+    paired: true,
+    machine: who ? {name: who.name, kind: who.kind, access: who.access} : null,
     // Every Amp tab, newest first; any thread may use any of them.
     tabs: tabs.map(({openedBy: _, ...t}) => t),
     can_open_tabs: canOpen,
@@ -239,10 +441,31 @@ async function bridgeStatus(thread = "") {
 
 const jsonResponse = (status, data) => ({status, body: JSON.stringify(data)});
 
-async function routeRequest(req) {
+async function routeRequest(req, who, cfg) {
   const url = new URL(req.path, "http://bridge.local");
-  if (url.pathname === "/status" && req.method === "GET") {
-    return jsonResponse(200, await bridgeStatus(req.thread));
+  const isStatus = url.pathname === "/status" && req.method === "GET";
+  if (who.legacyRevoked) {
+    // Shaped like a status, so plugins from before pairing show the error instead of "open Chrome".
+    return isStatus ? jsonResponse(200, {extension_connected: true, tabs: [], can_open_tabs: false, error: LEGACY_REVOKED}) : jsonResponse(403, {error: LEGACY_REVOKED});
+  }
+  if (who.orbsReplaced) {
+    const why = "The user gave orbs a new key in Chrome, so this orb's BROWSER_BRIDGE_KEY no longer works. Ask them to copy the orbs key again (Setup and status → Copy orbs key), save it as the personal secret BROWSER_BRIDGE_KEY, and run `amp orb restart-processes`.";
+    return isStatus ? jsonResponse(200, {extension_connected: true, tabs: [], can_open_tabs: false, error: why}) : jsonResponse(403, {error: why});
+  }
+  if (who.unpaired) {
+    const pairing = await requestPairing(who, cfg.identity);
+    if (pairing.machine) return routeRequest(req, pairing.machine, cfg);
+    const why = pairing.state === "denied"
+      ? `The user denied “${who.name}” in Chrome. Don't ask again unless they want to pair it.`
+      : `Chrome hasn't approved “${who.name}” yet. Call browser_status and ask the user to allow it in the extension popup.`;
+    return isStatus ? jsonResponse(200, {extension_connected: true, paired: false, pairing: {...pairing, machine: who.name}, tabs: [], can_open_tabs: false}) : jsonResponse(403, {error: why});
+  }
+  touchMachine(who).catch(() => {});
+  if (isStatus) {
+    const s = await bridgeStatus(req.thread, who);
+    // Tells a machine still on the old shared key where to pair; the address is not a credential.
+    if (who.kind === "legacy") s.address = BridgeCrypto.formatAddress(cfg.addr, cfg.identity, cfg.relay);
+    return jsonResponse(200, s);
   }
 
   const handoffRoute = url.pathname.match(/^\/handoff\/([0-9a-f]{16})(\/cancel)?$/);
@@ -269,17 +492,25 @@ async function routeRequest(req) {
     if (call.tool !== "open_tab" && !Number.isInteger(args.tab)) {
       return jsonResponse(400, {error: "Pass tab: the id of an Amp tab, from browser_status (tabs the user lent and tabs Amp opened) or browser_open_tab."});
     }
+    // The machine's grant, whatever its plugin did or didn't ask the user.
+    // Read again now, so a revoke or Read only since the request arrived applies to it.
+    const grant = await currentGrant(who);
+    if (!grant) return jsonResponse(403, {error: `The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`});
+    if (grant.access !== "act" && NEEDS_ACT.has(call.tool)) {
+      return jsonResponse(200, {error: READ_ONLY_MACHINE(who)});
+    }
     if (call.tool === "handoff") {
       const message = typeof args.message === "string" ? args.message.slice(0, 500) : "Your turn";
-      return jsonResponse(200, await beginHandoff(req.thread, message, args.tab));
+      return jsonResponse(200, await beginHandoff(req.thread, message, args.tab, who.id));
     }
-    return jsonResponse(200, await runCommandWithTimeout(req.thread, call.tool, args));
+    return jsonResponse(200, await runCommandWithTimeout(req.thread, call.tool, args, admission(who, call.tool)));
   }
 
   const [, id, cancel] = handoffRoute;
   const {handoffs, handoffHistory: history} = await chrome.storage.session.get(["handoffs", "handoffHistory"]);
   const rec = Object.values(handoffs ?? {}).find((h) => h.id === id) ?? history?.[id];
-  if (rec && rec.thread !== req.thread) return jsonResponse(409, {error: "This handoff belongs to another thread."});
+  // A handoff is its thread's on the machine that started it: thread ids are visible to every machine.
+  if (rec && (rec.thread !== req.thread || rec.owner !== who.id)) return jsonResponse(409, {error: "This handoff belongs to another thread."});
 
   if (cancel && req.method === "POST") {
     await finishHandoff(id, {error: "The handoff was cancelled."});
@@ -291,7 +522,7 @@ async function routeRequest(req) {
   return jsonResponse(404, {error: "Not found."});
 }
 
-const DISPLACED_MSG = "Another browser connected with this setup key. Click Reconnect to take over, or Rotate key.";
+const DISPLACED_MSG = "Another browser connected with this browser's address. Click Reconnect to take over.";
 
 async function connect() {
   const seq = ++connectSeq;
@@ -304,7 +535,7 @@ async function connect() {
   if (seq !== connectSeq) return;
 
   const root = await BridgeCrypto.deriveRoot(cfg.secret);
-  const netSession = await BridgeCrypto.createSession(root);
+  const netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
   if (seq !== connectSeq) return;
 
   if (socket) {
@@ -328,7 +559,7 @@ async function connect() {
   }, 10_000);
 
   ws.onopen = () => {
-    rawSend(ws, {type: "register", gate: netSession.gate, banner: netSession.banner});
+    rawSend(ws, {type: "register", gate: netSession.gate, reg: netSession.reg, banner: netSession.banner});
   };
 
   ws.onmessage = async (event) => {
@@ -359,13 +590,18 @@ async function connect() {
         if (opened?.expired && socket === ws) ws.close();
         return;
       }
-      if (!everUsed) {
-        everUsed = true;
-        chrome.storage.local.set({everUsed: true});
-      }
       let res;
       try {
-        res = await routeRequest(opened.request);
+        const who = await identify(opened, cfg.identity);
+        if (!who) {
+          rawSend(ws, {type: "res", relay_id: msg.relay_id, error: "unauthorized"});
+          return;
+        }
+        if (!everUsed && !who.unpaired && !who.legacyRevoked && !who.orbsReplaced) {
+          everUsed = true;
+          chrome.storage.local.set({everUsed: true});
+        }
+        res = await routeRequest(opened.request, who, cfg);
       } catch (error) {
         res = jsonResponse(500, {error: String(error?.message || error)});
       }
@@ -395,12 +631,12 @@ async function connect() {
   };
 }
 
-function runCommandWithTimeout(thread, tool, args) {
+function runCommandWithTimeout(thread, tool, args, admit) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       resolve({error: `The extension did not answer within ${COMMAND_TIMEOUT_MS / 1000}s; the outcome is unknown.`, unknown: true});
     }, COMMAND_TIMEOUT_MS);
-    runCommand(thread, tool, args).then(
+    runCommand(thread, tool, args, admit).then(
       (outcome) => {
         clearTimeout(timer);
         resolve(outcome);
@@ -413,10 +649,11 @@ function runCommandWithTimeout(thread, tool, args) {
   });
 }
 
-async function runCommand(thread, tool, rawArgs) {
+async function runCommand(thread, tool, rawArgs, admit) {
   const args = rawArgs || {};
   // Set once input may have reached the page: a failure after that leaves the outcome unknown.
-  const effects = {sent: false};
+  // admit checks the machine's grant again; each tool calls it right before its first browser effect.
+  const effects = {sent: false, admit: admit ?? (async () => {})};
   let tabId = null;
   try {
     if (tool === "open_tab") {
@@ -434,7 +671,9 @@ async function runCommand(thread, tool, rawArgs) {
     await badge();
     if (tool === "close_tab" && (await getHandoffs())[tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return.");
     if (tool === "close_tab" && !policy.opened) throw new Error(`The user lent tab ${tabId}; only they can stop lending it.`);
-    const result = tool === "close_tab" ? await closeAmpTab(tabId) : await execute(thread, policy, tool, args, effects);
+    // Reading tools need a grant too; tools that change the page check it again at their effect.
+    await effects.admit();
+    const result = tool === "close_tab" ? await closeAmpTab(tabId, effects.admit) : await execute(thread, policy, tool, args, effects);
     return {result};
   } catch (error) {
     // Chrome refuses, or detaches from, a tab once it reaches the Web Store (by a redirect, or the
@@ -1759,6 +1998,7 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
     await cdp(target, "Runtime.evaluate", {contextId: await world(target), awaitPromise: true,
       expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
   }
+  await effects.admit();
   effects.sent = true;
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
@@ -1773,6 +2013,7 @@ async function replaceText(target, lend, ref, text, effects) {
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
+  await effects.admit();
   effects.sent = true;
   const focused = await isolated(at, backendNodeId, function () {
     this.focus();
@@ -1872,6 +2113,7 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);
     await uncovered(at, backendNodeId, ref);
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
+    await effects.admit();
     effects.sent = true;
     if (!await isolated(at, backendNodeId, function () {
       this.focus();
@@ -1880,6 +2122,7 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
       return active === this;
     })) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
   }
+  await effects.admit();
   effects.sent = true;
   await sendKey(target, event);
   return {pressed: key, ...(ref ? {ref} : {})};
@@ -1891,6 +2134,7 @@ async function select(target, lend, ref, value, effects) {
   // Matched, checked and changed in one step in the page, so it can't disable the option in between.
   // Set as a person would pick it: the page hears input and change, and like a plain click only this
   // option stays selected, in a multi-select too.
+  await effects.admit();
   effects.sent = true;
   const found = await isolated(at, backendNodeId, function (wanted) {
     if (!(this instanceof HTMLSelectElement)) return {error: "is not a <select>. For a custom dropdown, click it, then click the option"};
@@ -1962,6 +2206,7 @@ async function navigate(target, lend, raw, effects) {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
   if (!onLentSite(lend, url.href)) throw new Error(`This tab is limited to ${lend.site}. Ask the user to allow any site in the extension popup.`);
+  await effects.admit();
   effects.sent = true;
   const result = await cdp(target, "Page.navigate", {url: url.toString()});
   // A download ends the navigation with net::ERR_ABORTED, but it went ahead; the tab stays where it was.
@@ -2047,6 +2292,7 @@ async function detectChallenge(lend, waitMs) {
 
 async function scroll(target, dy, effects) {
   if (!Number.isFinite(dy) || Math.abs(dy) > 10_000) throw new Error("delta_y must be between -10000 and 10000.");
+  await effects.admit();
   effects.sent = true;
   // Instant, or on a page with scroll-behavior: smooth the scroll has barely started when this returns.
   await cdp(target, "Runtime.evaluate", {expression: `window.scrollBy({top: ${dy}, behavior: "instant"})`});
@@ -2099,7 +2345,7 @@ async function removeCard(tabId) {
 const randomHex8 = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Shows the card on an Amp tab, and opens its group so the user finds it. */
-function beginHandoff(thread, message, tab) {
+function beginHandoff(thread, message, tab, owner) {
   return withStateLock(async () => {
     let policy;
     try {
@@ -2111,15 +2357,15 @@ function beginHandoff(thread, message, tab) {
     const handoffs = await getHandoffs();
     const active = handoffs[tabId];
     if (active) {
-      if (active.thread === thread) return {result: {handoff_id: active.id, resumed: true, message: active.message}};
+      if (active.thread === thread && active.owner === owner) return {result: {handoff_id: active.id, resumed: true, message: active.message}};
       return {error: "A handoff is already waiting for the user on this tab."};
     }
     if (running.get(tabId) > 0) return {error: "Wait for the running browser command to finish before handing off."};
     const id = randomHex8();
     const started = Date.now();
-    handoffs[tabId] = {id, thread, tabId, message, started};
+    handoffs[tabId] = {id, thread, owner, tabId, message, started};
     const latest = (await session.get("latestHandoff")) || {};
-    latest[thread] = {id, message, started};
+    latest[`${owner} ${thread}`] = {id, message, started};
     await chrome.storage.session.set({handoffs, latestHandoff: latest});
     chrome.alarms.create(`handoff-timeout:${id}`, {delayInMinutes: 30});
     const groupId = (await chrome.tabs.get(tabId).catch(() => null))?.groupId;
@@ -2141,9 +2387,9 @@ function finishHandoff(id, outcome) {
     for (const [oldId, h] of Object.entries(history)) {
       if (ended - (h.ended || 0) > HANDOFF_HISTORY_TTL_MS) delete history[oldId];
     }
-    history[active.id] = {id: active.id, thread: active.thread, tabId: active.tabId, ended, outcome};
+    history[active.id] = {id: active.id, thread: active.thread, owner: active.owner, tabId: active.tabId, ended, outcome};
     const latest = (await session.get("latestHandoff")) || {};
-    latest[active.thread] = {id: active.id, message: active.message, started: active.started, ended, outcome};
+    latest[`${active.owner} ${active.thread}`] = {id: active.id, message: active.message, started: active.started, ended, outcome};
     // Single atomic update so no concurrent poll can see the handoff gone before `handoffHistory` is written.
     await chrome.storage.session.set({handoffs, handoffHistory: history, latestHandoff: latest});
     await chrome.alarms.clear(`handoff-timeout:${active.id}`).catch(() => {});
@@ -2427,6 +2673,7 @@ async function openTab(thread, raw, effects) {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
   const win = await chrome.windows.getLastFocused({windowTypes: ["normal"]});
+  await effects.admit();
   effects.sent = true;
   const tab = await chrome.tabs.create({windowId: win.id, url: url.toString(), active: false});
   pending.add(tab.id);
@@ -2482,10 +2729,12 @@ async function openTab(thread, raw, effects) {
   }
 }
 
-async function closeAmpTab(tabId) {
+async function closeAmpTab(tabId, admit) {
   tabId = Number(tabId);
   const rec = (await getAmpTabs())[tabId];
   if (!rec?.opened || !await stillAmp(rec)) throw new Error(`Tab ${tabId} isn't a tab Amp opened.`);
+  // A machine's close, checked against its grant as it is now.
+  if (admit) await admit();
   // Removed straight after the check, so a tab the user just dragged out isn't closed.
   await chrome.tabs.remove(tabId).catch(() => {});
   await endTab(tabId, {ungroup: false, reason: "The tab was closed."});
@@ -2534,17 +2783,6 @@ async function closeIdleTabs() {
   }
 }
 
-async function rotateKey() {
-  await withConfigLock(async () => {
-    const secret = BridgeCrypto.generateSecret();
-    everUsed = false;
-    await chrome.storage.local.set({bridgeKey: {version: 3, secret}, everUsed: false});
-  });
-  await session.remove("displaced");
-  lastError = "";
-  await connect();
-}
-
 async function setRelay(raw) {
   const trimmed = String(raw || "").trim();
   const relay = trimmed ? BridgeCrypto.normalizeRelay(trimmed) : BridgeCrypto.DEFAULT_RELAY;
@@ -2562,6 +2800,8 @@ chrome.alarms.get("close-idle-agent-tabs").then((alarm) => alarm || chrome.alarm
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === "close-idle-agent-tabs") {
     closeIdleTabs();
+    // A pairing request expiring clears PAIR.
+    badge();
     if (!socket && !(await session.get("displaced"))) connect();
   } else if (alarm.name.startsWith("handoff-timeout:")) {
     finishHandoff(alarm.name.slice("handoff-timeout:".length), {error: "The user did not click Continue within 30 minutes."});
@@ -2629,14 +2869,25 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     // Everything else comes only from the extension's own pages (the popup and setup.html), never
     // from the card's isolated world on the lent tab.
     if (sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(""))) return {};
+    if (message.action === "address") {
+      const cfg = await ensureConfig();
+      return {address: BridgeCrypto.formatAddress(cfg.addr, cfg.identity, cfg.relay)};
+    }
+    if (message.action === "orbsKey") {
+      const cfg = await ensureConfig();
+      const {orbs} = await getMachines();
+      return {orbsKey: BridgeCrypto.formatOrbsKey(cfg.addr, cfg.identity, cfg.relay, orbs.key)};
+    }
+    // The old shared key, only while this browser still accepts it.
     if (message.action === "setupKey") {
       const cfg = await ensureConfig();
+      if (!(await getMachines()).legacy) throw new Error("This browser no longer accepts the old shared setup key.");
       return {setupKey: BridgeCrypto.formatKey(cfg.secret, cfg.relay)};
     }
-    if (message.action === "rotateKey") {
-      await rotateKey();
-      return {};
-    }
+    if (message.action === "allowMachine") await allowMachine(String(message.id), message.access);
+    if (message.action === "denyMachine") await denyMachine(String(message.id));
+    if (message.action === "revokeMachine") await revokeMachine(String(message.id));
+    if (message.action === "machineAccess") await setMachineAccess(String(message.id), message.access);
     if (message.action === "setRelay") {
       await setRelay(message.relay);
       return {};
@@ -2679,6 +2930,12 @@ async function state() {
     // Waiting handoffs, oldest first.
     handoffs: Object.values(await getHandoffs()).sort((a, b) => a.started - b.started).map((h) => ({tabId: h.tabId, message: h.message})),
     canOpen: await openingAllowed(),
+    // Machines the user allowed, the orbs entry and the old shared key first, then the most recently used.
+    machines: Object.values(await getMachines())
+      .sort((a, b) => (b.kind === "orbs") - (a.kind === "orbs") || (b.kind === "legacy") - (a.kind === "legacy") || (b.lastUsed ?? 0) - (a.lastUsed ?? 0))
+      .map(({id, kind, name, access, lastUsed, pairedAt}) => ({id, kind, name, access, lastUsed, pairedAt})),
+    // Machines asking to pair, newest first, with the code their thread shows.
+    pairRequests: liveRequests(await session.get("pairRequests"), now).sort((a, b) => b.at - a.at).map(({id, name, code, at}) => ({id, name, code, at})),
   };
 }
 

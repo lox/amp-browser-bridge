@@ -43,6 +43,60 @@ function tabRow(t, waiting) {
   return li;
 }
 
+/** "5 min ago" for a time in the past, or "never". */
+function ago(at) {
+  if (!at) return "never";
+  const min = Math.round((Date.now() - at) / 60_000);
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
+}
+
+/** A machine asking to pair: its name, the code to compare, Allow and Deny. */
+function pairRow(r) {
+  const li = document.createElement("li");
+  li.dataset.machine = r.id;
+  const info = document.createElement("div");
+  const name = document.createElement("div");
+  name.className = "title";
+  name.textContent = r.name;
+  const code = document.createElement("div");
+  code.className = "code";
+  code.textContent = r.code;
+  info.append(name, code);
+  const allow = button("Allow", () => ask({action: "allowMachine", id: r.id}));
+  allow.className = "primary";
+  li.append(info, allow, button("Deny", () => ask({action: "denyMachine", id: r.id})));
+  return li;
+}
+
+/** A paired machine: when it was last used, what it may do, and Revoke. */
+function machineRow(m) {
+  const li = document.createElement("li");
+  li.className = "machine";
+  li.dataset.machine = m.id;
+  const info = document.createElement("div");
+  const name = document.createElement("div");
+  name.className = "title";
+  name.textContent = m.name;
+  const sub = document.createElement("div");
+  sub.className = "site muted";
+  sub.textContent = `${m.kind === "orbs" ? "Every orb with the orbs key · " : m.kind === "legacy" ? "Anything with the old key · " : ""}${m.lastUsed ? `used ${ago(m.lastUsed)}` : "not used yet"}`;
+  const access = document.createElement("div");
+  access.className = "access";
+  access.setAttribute("role", "group");
+  access.setAttribute("aria-label", `What ${m.name} may do`);
+  for (const [value, label] of [["read", "Read only"], ["act", "Can act"]]) {
+    const b = button(label, () => ask({action: "machineAccess", id: m.id, access: value}));
+    b.dataset.access = value;
+    b.setAttribute("aria-pressed", String(m.access === value));
+    access.append(b);
+  }
+  info.append(name, sub, access);
+  const revoke = button(m.kind === "orbs" ? "New key" : "Revoke", () => ask({action: "revokeMachine", id: m.id}));
+  revoke.title = m.kind === "orbs" ? "Give orbs a new key; orbs with the old one stop working" : `Stop ${m.name} from using this browser`;
+  li.append(info, revoke);
+  return li;
+}
+
 function render(s) {
   $("error").textContent = s.ok === false ? s.error : "";
   $("setup").classList.toggle("hidden", s.connected);
@@ -76,6 +130,14 @@ function render(s) {
     );
   }
 
+  // Machines asking to pair, and the machines paired.
+  const requests = s.pairRequests ?? [];
+  $("pairing").classList.toggle("hidden", !requests.length);
+  $("pairRequests").replaceChildren(...requests.map(pairRow));
+  const machines = s.machines ?? [];
+  $("machinesSection").classList.toggle("hidden", !machines.length);
+  $("machines").replaceChildren(...machines.map(machineRow));
+
   // Every other Amp tab.
   const others = tabs.filter((t) => t.tabId !== activeTab);
   $("ampTabs").replaceChildren(...others.map((t) => tabRow(t, waitingOn(t.tabId))));
@@ -87,6 +149,7 @@ function render(s) {
     ? s.bridgeError ? ["fail", "Disconnected", shortDisconnect] : ["wait", "Connecting…", s.relay || ""]
     : hereWaiting ? ["wait", "Amp is waiting for you", hereWaiting.message]
     : elsewhere ? ["wait", "Amp is waiting for you in another tab", elsewhere.message]
+    : requests.length ? ["wait", requests.length === 1 ? `${requests[0].name} asks to pair` : `${requests.length} machines ask to pair`, "Check the code matches Amp."]
     : here ? ["ok", here.access === "read" ? "Lent read only" : here.opened ? "Opened by Amp" : "Lent", here.title || here.url]
     : others.length ? ["", "Connected", `This tab isn't lent; ${others.length === 1 ? "1 other tab is in Amp" : `${others.length} other tabs are in Amp`}.`]
     : ["", "Connected", "No tab lent."];

@@ -28,11 +28,18 @@
   .access button[aria-pressed="true"] { background: #1d4ed8; color: #fff; }
   .tabs .site { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #amp label { margin-top: 8px; }
+  .code { font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
+  .machine .access { margin-top: 4px; }
+  .tabs .machine .site { white-space: normal; }
   footer { padding: 8px 14px; font-size: 12.5px; border-top: 1px solid var(--line); }
 </style>
 <header id="head"><span class="dot"></span><div><div id="status">Loading…</div><div id="detail" class="muted"></div></div></header>
 <section id="setup" class="hidden">
   <div class="row"><button id="openSetup" class="primary">Finish setup</button><button id="reconnect" class="hidden">Reconnect</button></div>
+</section>
+<section id="pairing" class="hidden">
+  <div class="muted small label">Asking to use this browser. Allow only if the code matches the one in your Amp thread.</div>
+  <ul id="pairRequests" class="tabs"></ul>
 </section>
 <section id="controls" class="hidden">
   <div class="muted small label">This tab</div>
@@ -56,6 +63,10 @@
   <ul id="ampTabs" class="tabs"></ul>
   <label><input id="canOpen" type="checkbox"> Let Amp open tabs</label>
   <div class="muted small">In the background, in the Amp group. They close after 10 idle minutes.</div>
+</section>
+<section id="machinesSection" class="hidden">
+  <div class="muted small">Machines. Chrome holds each to what you allow here.</div>
+  <ul id="machines" class="tabs"></ul>
 </section>
 <p id="error" class="error"></p>
 <footer><a href="#" id="setupLink">Setup and status</a></footer>
