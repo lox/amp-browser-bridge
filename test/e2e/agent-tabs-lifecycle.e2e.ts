@@ -148,8 +148,13 @@ check('dragged out of the group: still open', await exists(t5))
 {
   const t7 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
   await message({ action: 'access', tabId: t7, access: 'read' })
+  // The user takes it to another site by hand; Amp can't read it there.
+  await ev(`chrome.tabs.update(${t7}, {url: 'http://localhost:8765/'})`)
+  await until(async () => (await ev(`chrome.tabs.get(${t7}).then(t => t.status === 'complete' && t.url.startsWith('http://localhost'))`)) === true)
   await message({ action: 'lend', tabId: t7 })
-  check('keeping a read only opened tab keeps it read only', (await ampTabs()).find((t) => t.tab === t7)?.access === 'read')
+  const kept = (await ampTabs()).find((t) => t.tab === t7)
+  check('keeping a read only opened tab keeps it read only, on its site', kept?.access === 'read' && kept.site === PAGE, kept)
+  check('…so Amp still cannot read the other site', /left/.test((await call(A, 'snapshot', { tab: t7 })).error ?? ''))
   await message({ action: 'stop', tabId: t7 })
 }
 // Lending a tab Amp opened keeps it, limited to its site; Stop leaves it ungrouped.

@@ -2228,8 +2228,10 @@ async function lend(tabId, {adopt = null} = {}) {
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
     await updateAmpTabs((tabs) => void (tabs[tabId] = {
-      tabId, opened: false, // Keeping a tab Amp opened never widens it: read only stays read only.
-      access: !previous ? "site" : !previous.opened || previous.access === "read" ? previous.access : "site", site, domain,
+      tabId, opened: false,
+      // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
+      access: !previous ? "site" : !previous.opened || previous.access === "read" ? previous.access : "site",
+      ...(previous?.opened && previous.access !== "any" ? {site: previous.site, domain: previous.domain} : {site, domain}),
       lentAt: now, lastUsed: previous?.lastUsed ?? null, touched: now, groupId, previousGroup,
     }));
     // Session storage dies with a reload; this local record lets startup undo exactly this grouping.
