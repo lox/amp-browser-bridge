@@ -57,7 +57,7 @@ The popup has two parts. **This tab**, for the tab you opened it on:
 
 Below it, the other Amp tabs, with **Show** and, while Amp waits on one, **Continue**, and the **Let Amp open tabs** switch. While Amp waits for you in any tab, the toolbar icon shows **WAIT** on every tab.
 
-If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, as Synology DSM and many custom forms do, Amp clicks its label instead, unless a link or button there would take the click.
+If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, Amp clicks its label instead. A shared container's `tabindex="-1"`, such as on a dialog, does not by itself block that fallback, provided the container has no click listener of its own. Actionable ancestors (even shared ones), ancestors in the Tab order, and separate focusable wrappers around the label do block it. The click-listener check applies only to mouse clicks: typing, filling, key presses and selecting operate on the resolved control directly, while still checking for unrelated overlays. Overlapping clickable elements keep their own refs: overlap alone does not prove they perform the same action.
 
 ### Background tabs
 

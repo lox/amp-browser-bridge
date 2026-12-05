@@ -105,7 +105,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const dsm = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Enable Recycle Bin"/) })
   const s6 = (await call(A, 'snapshot')).result
   const shown = (await pg('Runtime.evaluate', { expression: 'document.getElementById("dsm-icon").classList.contains("on")', returnByValue: true })).result.value
-  check('checkbox drawn over by its own picture (Synology DSM) is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
+  check('checkbox drawn over by its own picture inside a tabindex="-1" dialog is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
   const sibling = await call(A, 'click', { ref: refOf(s6, /checkbox "Accept terms"/) })
   const s7 = (await call(A, 'snapshot')).result
   check('a clickable sibling over a checkbox gets nothing; its label ticks the box', sibling.result && /checkbox "Accept terms" \(checked\)/.test(s7.outline) && !s7.outline.includes('Sibling got it'), { sibling, o: s7.outline })
@@ -113,10 +113,76 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a covered checkbox whose label is a link is refused', /covers/.test(tos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Link got it'), tos)
   const ariaTos = await call(A, 'click', { ref: refOf(s7, /checkbox "ARIA terms"/) })
   check('a checkbox covered at its centre by an ARIA link inside its label is refused', /covers/.test(ariaTos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('ARIA link got it'), ariaTos)
+  const wrappedRef = refOf(s7, /checkbox "Wrapped label"/)
+  const wrapped = await call(A, 'click', { ref: wrappedRef })
+  let safety = (await call(A, 'snapshot')).result
+  check('label fallback refuses an actionable ancestor outside the input branch', /covers/.test(wrapped.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), wrapped)
+  await pg('Runtime.evaluate', { expression: `(() => {
+    const label = document.querySelector('label[for="external-label"]');
+    label.parentElement.style.left = '0';
+    label.style.cssText = 'display:block;width:200px;height:22px';
+  })()` })
+  const coveredLabel = await call(A, 'click', { ref: wrappedRef })
+  safety = (await call(A, 'snapshot')).result
+  check('the primary input point also refuses a covering label inside a separate action', /covers/.test(coveredLabel.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), coveredLabel)
+  const visual = await call(A, 'click', { ref: refOf(safety, /clickable \(class "state-toggle-icon"\)/) })
+  check('a visual control overlapping an AX-hidden checkbox retains a working ref', visual.result && (await call(A, 'snapshot')).result.outline.includes('Visual toggle clicked'), visual)
   const hidden = await call(A, 'click', { ref: refOf(s7, /button "Hidden button"/) })
   check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
   check('click on a plain text input', tb.result, tb)
+  for (const kind of ['button', 'tabbable group', 'inline listener group', 'listener group']) {
+    if (kind !== 'button') await pg('Runtime.evaluate', { expression: `(() => {
+      const row = document.getElementById('shared-action');
+      row.setAttribute('role', 'group');
+      row.tabIndex = ${kind === 'tabbable group' ? 0 : -1};
+      if (${kind === 'listener group'}) {
+        row.testHandler = row.onclick;
+        row.removeAttribute('onclick');
+        row.addEventListener('click', row.testHandler);
+      }
+    })()` })
+    const before = (await call(A, 'snapshot')).result
+    const shared = await call(A, 'click', { ref: refOf(before, /checkbox "Shared row label"/) })
+    const after = (await call(A, 'snapshot')).result
+    check(`label fallback refuses a shared ${kind} ancestor`, /covers/.test(shared.error ?? '') && !after.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(after.outline), shared)
+  }
+  await pg('Runtime.evaluate', { expression: `document.querySelector('label[for="shared-checkbox"]').style.cssText = 'position:absolute;left:0;top:0;width:200px;height:22px'` })
+  const listenerRef = refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/)
+  const listenerPrimary = await call(A, 'click', { ref: listenerRef })
+  const listenerAfter = (await call(A, 'snapshot')).result
+  check('the primary label point also refuses a shared listener group', /covers/.test(listenerPrimary.error ?? '') && !listenerAfter.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(listenerAfter.outline), listenerPrimary)
+  await pg('Runtime.evaluate', { expression: `(() => {
+    const row = document.getElementById('shared-action');
+    row.removeAttribute('onclick');
+    row.removeEventListener('click', row.testHandler);
+    row.tabIndex = -1;
+    document.getElementById('out').textContent = 'Reset';
+  })()` })
+  const structural = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/) })
+  check('label fallback permits a shared non-tabbable structural group, not just dialogs', structural.result && /checkbox "Shared row label" \(checked\)/.test((await call(A, 'snapshot')).result.outline), structural)
+  const shadowLabel = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shadow form option"/) })
+  check('label fallback crosses a closed shadow root to a shared structural focus host', shadowLabel.result && /checkbox "Shadow form option" \(checked\)/.test((await call(A, 'snapshot')).result.outline), shadowLabel)
+  const fields = (await call(A, 'snapshot')).result
+  const fieldRef = refOf(fields, /textbox "Covered field"/), selectRef = refOf(fields, /combobox "Covered choice"/)
+  const fieldClick = await call(A, 'click', { ref: fieldRef })
+  check('clicking a covering field label still refuses the dialog listener', /covers/.test(fieldClick.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), fieldClick)
+  for (const [tool, args, expected] of [
+    ['fill', { value: 'filled' }, 'filled'],
+    ['type', { text: 'typed' }, 'typed'],
+    ['press', { key: '!' }, 'typed!'],
+  ] as const) {
+    const r = await call(A, tool, { ref: fieldRef, ...args })
+    const value = await evaluate(pg, 'document.getElementById("labelled-field").value')
+    check(`${tool} focuses the label-covered field without clicking through its dialog`, r.result && value === expected && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), { r, value })
+  }
+  const choice = await call(A, 'select', { ref: selectRef, value: 'b' })
+  check('select updates a label-covered choice without clicking through its dialog', choice.result && (await evaluate(pg, 'document.getElementById("labelled-select").value')) === 'b' && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), choice)
+  const beforeOverlay = await evaluate(pg, 'document.getElementById("labelled-field").value')
+  await evaluate(pg, 'document.getElementById("overlay").style.display = "block"')
+  const fieldCovered = await call(A, 'fill', { ref: fieldRef, value: 'blocked' })
+  check('direct-focus operations still reject unrelated overlays', /covers/.test(fieldCovered.error ?? '') && (await evaluate(pg, 'document.getElementById("labelled-field").value')) === beforeOverlay, fieldCovered)
+  await evaluate(pg, 'document.getElementById("overlay").style.display = "none"')
 }
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)

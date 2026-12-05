@@ -1216,28 +1216,77 @@ async function describe(target, lend, tab, ref, x, y) {
 }
 
 function hitMatchesPrimary(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
-    if (n !== this && n.matches?.(NESTED)) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
+  // Shared structural focus containers may have tabindex=-1, but shared actions still intercept clicks.
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
   }
-  return true;
+  return "label";
 }
 
 function hitMatchesFallback(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [tabindex], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  let insideThis = false;
   for (let n = h; n; n = n.parentNode || n.host) {
-    if (n === this) return true;
-    if (n.matches?.(NESTED)) return false;
+    if (n === this) {
+      insideThis = true;
+      break;
+    }
+  }
+  if (insideThis) {
+    for (let n = h; n && n !== this; n = n.parentNode || n.host) {
+      if (n.matches?.(NESTED + ", [tabindex]")) return false;
+    }
+    return true;
   }
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
-    if (n !== this && n.matches?.(NESTED)) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
+  // Label activation bubbles through shared ancestors too; only their structural focus is exempt.
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
   }
-  return true;
+  return "label";
+}
+
+/** Whether a negative-tabindex container exempted by a label hit has its own click listener. */
+async function labelFocusHasListeners(target, backendNodeId) {
+  const objectGroup = `label-focus:${crypto.randomUUID()}`;
+  try {
+    const executionContextId = await world(target);
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId, objectGroup});
+    const {result} = await cdp(target, "Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: function () {
+        const nodes = [];
+        for (let n = this; n; n = n.parentNode || n.host) {
+          if (n.hasAttribute?.("tabindex") && n.tabIndex < 0) nodes.push(n);
+        }
+        return nodes;
+      }.toString(),
+      objectGroup,
+    });
+    const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
+    for (const item of items) {
+      if (!/^\d+$/.test(item.name)) continue;
+      const {node} = await cdp(target, "DOM.describeNode", {objectId: item.value.objectId});
+      // Resolve in the page's world to inspect its listeners, not only isolated-world listeners.
+      const {object: pageNode} = await cdp(target, "DOM.resolveNode", {backendNodeId: node.backendNodeId, objectGroup});
+      const {listeners} = await cdp(target, "DOMDebugger.getEventListeners", {objectId: pageNode.objectId});
+      if (listeners.some((l) => l.type === "click")) return true;
+    }
+    return false;
+  } finally {
+    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
+  }
 }
 
 async function describeNodeBrief(frame, backendNodeId) {
@@ -1293,9 +1342,10 @@ async function candidatePoints(target, node, view) {
 /**
  * Scrolls a node into view and returns an uncovered point in it, retrying briefly so closing dialogs
  * or transitions can finish. Refuses unless what is on top is the node itself (or its plain label),
- * naming the covering element so the agent knows what is in the way.
+ * naming the covering element so the agent knows what is in the way. Only mouse clicks need the
+ * additional label-listener guard; other callers focus or update the resolved control directly.
  */
-async function uncovered(target, backendNodeId, ref) {
+async function uncovered(target, backendNodeId, ref, forClick = false) {
   let blocker = "";
   // A frame in another process measures from its own corner, where its <iframe> is in the page
   // around it; that <iframe> must be on top there too, or the input lands on whatever covers it.
@@ -1350,7 +1400,9 @@ async function uncovered(target, backendNodeId, ref) {
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-      const ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      let ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      // Native input hits don't redirect activation through a label's potentially different ancestors.
+      if (forClick && ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
         if (recordBlocker && !blocker) {
           const who = await describeNodeBrief(target, hit.backendNodeId);
@@ -1697,7 +1749,7 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
   } else {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);
     // The point is the tab's own, so the mouse goes to the tab, which hands it to the frame.
-    ({x, y} = await uncovered(at, backendNodeId, ref));
+    ({x, y} = await uncovered(at, backendNodeId, ref, true));
     cross = !!at.cross;
   }
   // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
