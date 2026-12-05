@@ -145,7 +145,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **storage**
 
   ```text copy Copy storage
-  Keeps the setup secret that encrypts traffic between this browser and the user's own Amp threads (and an optional self-hosted reflector URL) in local storage, and the tabs Amp works in, their permissions and any waiting handoff in session storage, so a service worker restart doesn't drop them. Nothing is synced or sent elsewhere.
+  Keeps this browser's routing secret and identity key, the orbs key, and the machines the user paired with what each may do (and an optional self-hosted reflector URL) in local storage, so traffic with the user's own Amp threads stays end-to-end encrypted and each machine stays within its grant, and the tabs Amp works in, their permissions and any waiting handoff in session storage, so a service worker restart doesn't drop them. Nothing is synced or sent elsewhere.
   ```
 
 - **alarms**

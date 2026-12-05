@@ -1,7 +1,7 @@
 // Per-machine pairing: a runner pairs from the browser address, the user compares the code and
 // allows it in the real popup, and Chrome holds each machine to its grant even when a client skips
 // the plugin's prompts. Also the orbs key, revoking, denying, and migrating from the old shared key.
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createClient, createKeyClient, createMachineClient, generateMachineKey, machineIdentity, parseAddress, sealMachineRequest } from '../../plugin/crypto'
 import { BRIDGE, PAGE, check, done, evaluate, message, openPopup, pair, reloadExtension, shot, showTab, until, wakeWorker } from './lib'
@@ -50,11 +50,11 @@ const { address } = await message({ action: 'address' })
 check('the browser address names the local reflector', /^abb2a_[A-Za-z0-9_-]{87}@http:\/\/127\.0\.0\.1:19989$/.test(address), address)
 const asked = await status({ address })
 const file = join(runnerHome, 'machine.json')
-check('browser_status with the address saves this machine\'s own key, readable only by its user', existsSync(file) && (statSync(file).mode & 0o077) === 0 && JSON.parse(readFileSync(file, 'utf8')).address === address)
+check('browser_status with the address saves this machine\'s own key, readable only by its user, as a candidate', existsSync(file) && (statSync(file).mode & 0o077) === 0 && JSON.parse(readFileSync(file, 'utf8')).candidate === address && !JSON.parse(readFileSync(file, 'utf8')).address)
 const code = /code is (\d{3} \d{3})/.exec(asked.next ?? '')?.[1]
 check('it says to allow wandi-gateway in Chrome, with a code', asked.paired === false && /Allow next to “wandi-gateway”/.test(asked.next) && !!code, asked)
 const early = await run('browser_snapshot')
-check('an unpaired machine can\'t read tabs', /hasn't approved “wandi-gateway”/.test(early.err ?? ''), early)
+check('an unpaired machine can\'t read tabs', /hasn't approved/.test(early.err ?? ''), early)
 
 // The popup shows the request with the same code; the badge asks for you.
 {
@@ -71,6 +71,7 @@ check('an unpaired machine can\'t read tabs', /hasn't approved “wandi-gateway�
 }
 
 const paired = await status()
+check('once Chrome allows it, the address becomes the one in use', JSON.parse(readFileSync(file, 'utf8')).address === address && !JSON.parse(readFileSync(file, 'utf8')).candidate)
 check('once allowed, it is read only, apart from the tab\'s own setting', paired.paired === true && paired.machine?.name === 'wandi-gateway' && paired.machine.access === 'read' && paired.tabs?.[0]?.access === 'site', paired)
 check('a read only machine reads the page', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
 const refused = await run('browser_click', { ref: 'e1' })
@@ -136,9 +137,13 @@ check('a machine that can act clicks after the user approves', !!clicked.ok && p
   e.generateKeys()
   const elsewhere = formatAddress({ gate: randomBytes(32).toString('base64url'), browserPk: e.getPublicKey(null, 'compressed'), relay: BRIDGE })
   const s = await status({ address: elsewhere })
-  check('an offline candidate browser doesn\'t replace the working one', s.paired === true && JSON.parse(readFileSync(file, 'utf8')).address === address, s)
+  check('an offline candidate browser reports itself, not the working browser\'s tabs', s.extension_connected === false && s.candidate === true && /keeps using the browser it used before/.test(s.next) && !s.tabs?.length, s)
+  check('and doesn\'t replace the working one', JSON.parse(readFileSync(file, 'utf8')).address === address)
+  const back = await status({ address })
+  check('giving the working address again drops the candidate', back.paired === true && !JSON.parse(readFileSync(file, 'utf8')).candidate, back)
   check('and every tool still reaches the working browser', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
-  const bad = await run('browser_status', { address: `abb2a_${randomBytes(65).toString('base64url')}` })
+  // 0x05 is never a valid compressed-point prefix.
+  const bad = await run('browser_status', { address: `abb2a_${Buffer.concat([Buffer.alloc(32, 7), Buffer.from([5]), Buffer.alloc(32, 9)]).toString('base64url')}` })
   check('an address with an invalid key is refused before it is saved', /invalid key/.test(bad.err ?? '') && JSON.parse(readFileSync(file, 'utf8')).address === address, bad)
 }
 
@@ -189,6 +194,11 @@ check('a denied machine is told so, and to stop asking', denied.paired === false
   process.env.BROWSER_BRIDGE_KEY = setupKey
   const up = await status()
   check('the plugin on the old key says how to pair this machine', up.extension_connected === true && /call browser_status with address "abb2a_/.test(up.upgrade ?? '') && up.address === undefined, up)
+  const asking = await status({ address })
+  check('asking to pair from the old key reports the pairing, not the old key\'s tabs', asking.paired === false && /keeps using/.test(asking.next) && !asking.tabs?.length, asking)
+  check('while page tools keep using the old key until Chrome allows it', ((await run('browser_snapshot', { tab: tab2 })).ok ?? '').includes('Bridge test page'))
+  // Back to a machine with only the old key, for the revoke checks below.
+  rmSync(join(process.env.AMP_BROWSER_BRIDGE_HOME!, 'machine.json'))
   await message({ action: 'revokeMachine', id: 'legacy' })
   const gone = await legacy.request(T, '/status')
   check('once revoked, the old key gets a clear next step instead of tabs', /no longer accepts the old shared setup key/.test(gone.error ?? '') && !gone.tabs?.length, gone)

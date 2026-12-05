@@ -110,14 +110,14 @@ check('handoff completes across service worker restart and ephemeral ECDH key ro
 // Displacing Chrome with a second connection on the same gate stays displaced across worker restart until explicit Reconnect.
 {
   const BC = (globalThis as any).BridgeCrypto
-  // The browser address can't register at all; only Chrome's own secret displaces it.
+  // A copied profile: same secret, so it registers both the gate and the address (reg).
   const secret = await evaluate(sw, `chrome.storage.local.get('bridgeKey').then(s => s.bridgeKey.secret)`)
   const fakeSession = await BC.createSession(await BC.deriveRoot(secret))
   const gate = fakeSession.gate
   const ws2 = new WebSocket(BRIDGE.replace('http', 'ws') + '/ext', { headers: { origin: 'chrome-extension://goknnphohomgekkahpdiphdfladfnmoc' } } as any)
   await new Promise<void>((res) => {
     ws2.onmessage = (e) => JSON.parse(String(e.data)).type === 'registered' && res()
-    ws2.onopen = () => ws2.send(JSON.stringify({ type: 'register', gate, banner: fakeSession.banner }))
+    ws2.onopen = () => ws2.send(JSON.stringify({ type: 'register', gate, reg: fakeSession.reg, banner: fakeSession.banner }))
   })
   check('Chrome marks itself displaced on 4001', await until(async () => /Another browser/.test((await message({ action: 'state' })).bridgeError)))
   ;({ send: sw } = await restartWorker())

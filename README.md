@@ -90,6 +90,7 @@ Check **Setup and status** in the popup first. Each failing check explains how t
 - **Upgrading from a shared setup key (`abb1_…`, before pairing):** after the extension updates, Chrome keeps accepting the setup key Amp already used, with clicks and typing allowed as before, and lists it under **Machines** as **Old shared setup key**. Update the `browser-bridge` plugin in your personal plugins, then move each executor off it: save the orbs key as `BROWSER_BRIDGE_KEY` in place of the setup key (plus `amp orb restart-processes` in running orbs), and pair each runner (`browser_status` on the old key tells the thread its browser address, so asking it to pair is enough). Then **Revoke** the old shared key; anything still using it is told how to pair or where to get the orbs key. A new install never accepts a setup key.
 - **"Chrome hasn't approved" / "denied":** open the toolbar popup and **Allow** the machine; a denied machine stays denied until Chrome restarts, then may ask again.
 - **"Chrome lets … read Amp tabs but not change them":** choose **Can act** for that machine (or Orbs) under **Machines** in the popup.
+- **HTTP 401 from the reflector after updating, while Chrome shows connected:** a self-hosted reflector is older than the extension. Redeploy it from `relay/` (see [Self-hosting](#self-hosting-the-reflector-relay)).
 - **Chrome could not read the request:** the browser address is from another Chrome profile or an earlier install. Ask the thread to pair again with the current address.
 - **Moving from the unpacked build to the store build:** install from the [Chrome Web Store](https://chromewebstore.google.com/detail/hgigeejknnccieodeahgkjbnjibenpib), then remove the unpacked **Amp Browser Bridge** in `chrome://extensions`. The store build has its own address and orbs key, so delete `~/.amp-browser-bridge/machine.json` on each runner and pair it again, and update your `BROWSER_BRIDGE_KEY` secret with the new orbs key (plus `amp orb restart-processes` in already-running orbs). Lend your tab again from the new extension's toolbar icon.
 - **"Another extension, such as a password manager, has a frame in this page":** Chrome won't let one extension use a tab that holds another extension's frame, such as 1Password's autofill menu. Close the menu (Escape) or reload the page, then lend the tab again. If the frame appears after you lend, Chrome ends the lend.
@@ -136,7 +137,7 @@ fly launch --config relay/fly.toml --no-deploy
 fly deploy relay --config relay/fly.toml --ha=false
 ```
 
-Keep a single machine (`--ha=false` / `fly scale count 1`), as active WebSockets are held in memory on that instance. Then open **Setup and status** in Chrome, click **Change reflector**, enter your `https://<app>.fly.dev` URL, and click **Save**. The browser address and orbs key you copy after that end in `@https://<app>.fly.dev`, so machines find your reflector automatically. Changing the reflector changes them, so pair your machines and save the orbs key again.
+Keep a single machine (`--ha=false` / `fly scale count 1`), as active WebSockets are held in memory on that instance. Per-machine pairing needs a reflector from the same release or later: an older one accepts Chrome's registration but answers paired machines and the orbs key with HTTP 401, so **redeploy your reflector before updating the extension and plugin**. Then open **Setup and status** in Chrome, click **Change reflector**, enter your `https://<app>.fly.dev` URL, and click **Save**. The browser address and orbs key you copy after that end in `@https://<app>.fly.dev`, so machines find your reflector automatically. Changing the reflector changes them, so pair your machines and save the orbs key again.
 
 ## Develop
 
@@ -157,7 +158,7 @@ bun run release            # dist/amp-browser-bridge-<version>.zip (with manifes
 bun run release --no-key   # without manifest key, for Chrome Web Store uploads
 ```
 
-Bump the version in `extension/manifest.json` before releasing. `bun run release` builds a reproducible zip of `extension/`.
+Bump the version in `extension/manifest.json` before releasing. `bun run release` builds a reproducible zip of `extension/`. Deploy `relay/` before publishing an extension or plugin that needs a newer reflector, such as the first with per-machine pairing (it sends `x-bridge-addr`, which older reflectors reject).
 
 Unpacked builds keep a fixed extension ID (`goknnphohomgekkahpdiphdfladfnmoc`, `UNPACKED_ID` in `plugin/extension-id.ts`) via the `key` in `extension/manifest.json`. Chrome Web Store uploads strip that key with `--no-key` and use `STORE_ID`.
 

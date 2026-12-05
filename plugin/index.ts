@@ -1,5 +1,5 @@
 import type { PluginAPI, PluginToolContext } from '@ampcode/plugin'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { createKeyClient, createMachineClient, generateMachineKey, machineIdentity, pairingCode, parseAddress, type BridgeClient } from './crypto'
@@ -14,8 +14,12 @@ export const description = 'Lets Amp threads across orbs and runners use the Chr
 // (abb2o_…) in BROWSER_BRIDGE_KEY, which Chrome grants its own limits. The old shared setup key
 // (abb1_…) still works where Chrome still accepts it.
 
-/** address is the browser this machine uses; candidate one it asked to pair with and Chrome hasn't allowed yet. */
-type Saved = { key: string; address: string; candidate?: string }
+/**
+ * key is this machine's own key. address is the browser it uses; candidate a browser it asked to
+ * pair with that Chrome hasn't allowed yet. A machine with only a candidate keeps using
+ * BROWSER_BRIDGE_KEY (if set) until Chrome allows it.
+ */
+type Saved = { key: string; address?: string; candidate?: string }
 const stateDir = () => process.env.AMP_BROWSER_BRIDGE_HOME || join(homedir(), '.amp-browser-bridge')
 const stateFile = () => join(stateDir(), 'machine.json')
 /** The name Chrome shows when this machine asks to pair. */
@@ -24,7 +28,7 @@ const machineName = () => (process.env.AMP_BROWSER_BRIDGE_NAME || hostname() || 
 function readSaved(): Saved | null {
   try {
     const s = JSON.parse(readFileSync(stateFile(), 'utf8'))
-    return typeof s?.key === 'string' && typeof s?.address === 'string' ? s : null
+    return typeof s?.key === 'string' ? s : null
   } catch {
     return null
   }
@@ -37,22 +41,47 @@ function writeSaved(saved: Saved) {
   renameSync(tmp, stateFile())
 }
 
-/**
- * Records a browser address to pair with, after checking its key. A machine already using another
- * browser keeps using it, for every thread, until Chrome allows the new one.
- */
-function savePairing(raw: string) {
+/** Runs fn holding a lock file shared by every process on the machine; a lock older than 10 s is stale. */
+async function withStateLock<T>(fn: () => T): Promise<T> {
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
+  const lock = `${stateFile()}.lock`
+  for (let i = 0; ; i++) {
+    try {
+      closeSync(openSync(lock, 'wx', 0o600))
+      break
+    } catch {
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true })
+      } catch {}
+      if (i > 100) throw new Error(`Could not lock ${stateFile()}.`)
+      await Bun.sleep(50)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
+
+/** Records a browser address to pair with, after checking its key. Nothing in use changes yet. */
+async function savePairing(raw: string): Promise<string> {
   const address = raw.trim()
   const parsed = parseAddress(address)
-  const old = readSaved()
-  const key = old?.key ?? generateMachineKey()
-  try {
-    machineIdentity(key, parsed.browserPk)
-  } catch {
-    throw new Error('That browser address has an invalid key. Ask the user to copy it again (Setup and status → Copy browser address).')
-  }
-  if (!old) writeSaved({ key, address })
-  else if (old.address !== address) writeSaved({ ...old, candidate: address })
+  return withStateLock(() => {
+    const old = readSaved()
+    const key = old?.key ?? generateMachineKey()
+    try {
+      machineIdentity(key, parsed.browserPk)
+    } catch {
+      throw new Error('That browser address has an invalid key. Ask the user to copy it again (Setup and status → Copy browser address).')
+    }
+    const next: Saved = { ...old, key }
+    if (old?.address === address) delete next.candidate
+    else next.candidate = address
+    writeSaved(next)
+    return address
+  })
 }
 
 type Client = BridgeClient & { kind: 'machine' | 'orbs' | 'legacy'; code?: string }
@@ -73,12 +102,15 @@ function machineClient(key: string, address: string): Client {
   return c
 }
 
+/** The browser every tool uses: the paired one, else BROWSER_BRIDGE_KEY's. */
 function clientFor(): Client {
   const saved = readSaved()
-  // A paired machine uses its own key; only machines without one use BROWSER_BRIDGE_KEY.
-  if (saved) return machineClient(saved.key, saved.address)
+  if (saved?.address) return machineClient(saved.key, saved.address)
   const env = (process.env.BROWSER_BRIDGE_KEY ?? '').trim()
-  if (!env) throw new Error(NOT_SET_UP)
+  if (!env) {
+    if (saved?.candidate) throw new Error("Chrome hasn't approved this machine yet. Call browser_status and ask the user to allow it in the extension popup.")
+    throw new Error(NOT_SET_UP)
+  }
   const id = `env ${env}`
   let c = clients.get(id)
   if (!c) clients.set(id, (c = createKeyClient(env)))
@@ -87,29 +119,45 @@ function clientFor(): Client {
 
 /** browser_status, with what the agent should tell the user next. */
 async function status(ctx: PluginToolContext, address: unknown) {
-  if (typeof address === 'string' && address.trim()) savePairing(address)
-  // While a new browser waits for the user, ask it; the working one stays in use for every other tool.
+  if (typeof address === 'string' && address.trim()) await savePairing(address)
   const saved = readSaved()
-  let client = clientFor()
+  // A browser waiting to pair reports for itself; the browser in use stays in use until it pairs.
   if (saved?.candidate) {
     const candidate = machineClient(saved.key, saved.candidate)
-    const c = await candidate.request(ctx.thread.id, '/status', { signal: ctx.signal }).catch(() => null)
-    if (c?.paired === true) {
-      writeSaved({ key: saved.key, address: saved.candidate })
-      client = candidate
-    } else if (c?.extension_connected && c.paired === false) {
-      client = candidate
+    let s: any
+    try {
+      s = await candidate.request(ctx.thread.id, '/status', { signal: ctx.signal })
+    } catch (error: any) {
+      s = { extension_connected: false, error: `Could not reach the browser at that address (${error?.message ?? error}).` }
     }
+    const kept = saved.address || process.env.BROWSER_BRIDGE_KEY ? ' This machine keeps using the browser it used before until then.' : ''
+    if (s.paired === true) {
+      // Only if no other thread picked another browser meanwhile.
+      const promoted = await withStateLock(() => {
+        const now = readSaved()
+        if (now?.key !== saved.key || now.candidate !== saved.candidate) return false
+        writeSaved({ key: now.key, address: saved.candidate })
+        return true
+      })
+      if (!promoted) return JSON.stringify({ ...s, tabs: [], next: 'Another thread on this machine chose a different browser while this one was checked. Call browser_status again.' })
+      return report(candidate, s)
+    }
+    if (!s.extension_connected) return JSON.stringify({ ...s, candidate: true, next: `The browser at that address isn't connected: ask the user to open Chrome there.${kept}` })
+    return report(candidate, s, kept)
   }
-  const s = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
+  const client = clientFor()
+  return report(client, await client.request(ctx.thread.id, '/status', { signal: ctx.signal }))
+}
+
+function report(client: Client, s: any, kept = '') {
   const out = (next?: string) => JSON.stringify(next ? { ...s, next } : s)
   if (!s.extension_connected) return out('Ask the user to open Chrome; the extension connects by itself.')
   if (s.error) return out(s.error)
   if (s.paired === false) {
     const name = s.pairing?.machine ?? machineName()
-    if (s.pairing?.state === 'denied') return out(`The user denied “${name}” in Chrome. Tell them, and don't ask again unless they want to pair it.`)
+    if (s.pairing?.state === 'denied') return out(`The user denied “${name}” in Chrome. Tell them, and don't ask again unless they want to pair it.${kept}`)
     const code = client.code ? ` Its code is ${client.code}: the popup must show the same code, or they should click Deny.` : ''
-    return out(`Ask the user to click the Amp Browser Bridge icon in Chrome and click Allow next to “${name}”.${code} Then call browser_status again.`)
+    return out(`Ask the user to click the Amp Browser Bridge icon in Chrome and click Allow next to “${name}”.${code} Then call browser_status again.${kept}`)
   }
   // Still on the old shared key: say how to move off it, without stopping the thread.
   if (client.kind === 'legacy' && s.address) {

@@ -107,6 +107,8 @@ function ensureConfig() {
 // plugin's prompts still gets no more than its grant.
 // pairRequests (session) holds machines asking to pair; deniedMachines (session) those denied.
 const MAX_PAIR_REQUESTS = 5;
+/** Pairing requests the popup and badge show: those younger than PAIR_REQUEST_TTL_MS. */
+const liveRequests = (requests, now = Date.now()) => Object.values(requests ?? {}).filter((r) => now - r.at <= PAIR_REQUEST_TTL_MS);
 const PAIR_REQUEST_TTL_MS = 10 * 60_000;
 
 async function newOrbsEntry() {
@@ -150,10 +152,26 @@ async function identify(opened, identity) {
   return {unpaired: true, id: await BridgeCrypto.machineId(pk), pk, name: name || "Unnamed machine"};
 }
 
-/** The machine's grant as it is now, or null once revoked or replaced: checked again just before a command runs. */
-async function currentGrant(who) {
-  const m = (await getMachines())[who.id];
-  return m && m.kind === who.kind && m.pk === who.pk ? m : null;
+/** The machine's grant as it is now, or null once revoked or replaced, read in turn with grant changes. */
+function currentGrant(who) {
+  const next = machinesLock.then(async () => {
+    const m = (await getMachines())[who.id];
+    return m && m.kind === who.kind && m.pk === who.pk ? m : null;
+  });
+  machinesLock = next.catch(() => {});
+  return next;
+}
+
+/**
+ * Checks the machine's grant again right before a command's first effect on the browser, after its
+ * setup waits, so a revoke or Read only that lands meanwhile stops it.
+ */
+function admission(who, tool) {
+  return async () => {
+    const grant = await currentGrant(who);
+    if (!grant) throw new Error(`The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`);
+    if (grant.access !== "act" && NEEDS_ACT.has(tool)) throw new Error(READ_ONLY_MACHINE(who));
+  };
 }
 
 /** Tools that need Can act: anything that changes a tab, scrolls it, or opens or closes one. */
@@ -171,6 +189,9 @@ function withPairLock(fn) {
 async function requestPairing(who, identity) {
   const code = await BridgeCrypto.pairingCode(identity, who.pk);
   return withPairLock(async () => {
+  // Allowed while this request waited for the lock: it is that machine now.
+  const paired = Object.values(await getMachines()).find((m) => m.pk === who.pk);
+  if (paired) return {state: "paired", machine: paired};
   const denied = (await session.get("deniedMachines")) ?? {};
   if (denied[who.id]) return {state: "denied"};
   const requests = (await session.get("pairRequests")) ?? {};
@@ -195,6 +216,7 @@ function allowMachine(id, access = "read") {
   const r = requests[id];
   if (!r) throw new Error("That machine is no longer asking to pair. Ask Amp on it to call browser_status again.");
   await updateMachines((machines) => {
+    if (Object.values(machines).some((m) => m.pk === r.pk)) return;
     machines[id] = {id, kind: "machine", name: r.name, pk: r.pk, access: access === "act" ? "act" : "read", pairedAt: Date.now(), lastUsed: null};
   });
   delete requests[id];
@@ -339,7 +361,7 @@ async function badge() {
     await chrome.action.setBadgeTextColor({tabId, color: "#ffffff"}).catch(() => {});
   }
   // A machine asking to pair waits on you too, in the popup.
-  const pairing = !waiting && Object.keys((await session.get("pairRequests")) ?? {}).length > 0;
+  const pairing = !waiting && liveRequests(await session.get("pairRequests")).length > 0;
   await chrome.action.setBadgeText({text: waiting ? "WAIT" : pairing ? "PAIR" : ""});
   if (waiting || pairing) await chrome.action.setBadgeBackgroundColor({color: "#ea580c"});
 }
@@ -425,6 +447,7 @@ async function routeRequest(req, who, cfg) {
   }
   if (who.unpaired) {
     const pairing = await requestPairing(who, cfg.identity);
+    if (pairing.machine) return routeRequest(req, pairing.machine, cfg);
     const why = pairing.state === "denied"
       ? `The user denied “${who.name}” in Chrome. Don't ask again unless they want to pair it.`
       : `Chrome hasn't approved “${who.name}” yet. Call browser_status and ask the user to allow it in the extension popup.`;
@@ -473,7 +496,7 @@ async function routeRequest(req, who, cfg) {
       const message = typeof args.message === "string" ? args.message.slice(0, 500) : "Your turn";
       return jsonResponse(200, await beginHandoff(req.thread, message, args.tab, who.id));
     }
-    return jsonResponse(200, await runCommandWithTimeout(req.thread, call.tool, args));
+    return jsonResponse(200, await runCommandWithTimeout(req.thread, call.tool, args, admission(who, call.tool)));
   }
 
   const [, id, cancel] = handoffRoute;
@@ -601,12 +624,12 @@ async function connect() {
   };
 }
 
-function runCommandWithTimeout(thread, tool, args) {
+function runCommandWithTimeout(thread, tool, args, admit) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       resolve({error: `The extension did not answer within ${COMMAND_TIMEOUT_MS / 1000}s; the outcome is unknown.`, unknown: true});
     }, COMMAND_TIMEOUT_MS);
-    runCommand(thread, tool, args).then(
+    runCommand(thread, tool, args, admit).then(
       (outcome) => {
         clearTimeout(timer);
         resolve(outcome);
@@ -619,14 +642,14 @@ function runCommandWithTimeout(thread, tool, args) {
   });
 }
 
-async function runCommand(thread, tool, rawArgs) {
+async function runCommand(thread, tool, rawArgs, admit) {
   const args = rawArgs || {};
   // Set once input may have reached the page: a failure after that leaves the outcome unknown.
   const effects = {sent: false};
   let tabId = null;
   try {
     if (tool === "open_tab") {
-      return {result: await openTab(thread, args.url, effects)};
+      return {result: await openTab(thread, args.url, effects, admit)};
     }
     const policy = await policyFor(thread, args.tab, true);
     tabId = policy.tabId;
@@ -640,6 +663,7 @@ async function runCommand(thread, tool, rawArgs) {
     await badge();
     if (tool === "close_tab" && (await getHandoffs())[tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return.");
     if (tool === "close_tab" && !policy.opened) throw new Error(`The user lent tab ${tabId}; only they can stop lending it.`);
+    await admit();
     const result = tool === "close_tab" ? await closeAmpTab(tabId) : await execute(thread, policy, tool, args, effects);
     return {result};
   } catch (error) {
@@ -2627,12 +2651,13 @@ async function stop(tabId) {
   await endTab(tabId, {reason: "The user stopped lending the tab."});
 }
 
-async function openTab(thread, raw, effects) {
+async function openTab(thread, raw, effects, admit) {
   if (!await openingAllowed()) throw new Error("The user hasn't let Amp open tabs. Ask them to turn on \"Let Amp open tabs\" in the extension popup, or to lend a tab.");
   const url = new URL(raw);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
   const win = await chrome.windows.getLastFocused({windowTypes: ["normal"]});
+  await admit();
   effects.sent = true;
   const tab = await chrome.tabs.create({windowId: win.id, url: url.toString(), active: false});
   pending.add(tab.id);
@@ -2757,6 +2782,8 @@ chrome.alarms.get("close-idle-agent-tabs").then((alarm) => alarm || chrome.alarm
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === "close-idle-agent-tabs") {
     closeIdleTabs();
+    // A pairing request expiring clears PAIR.
+    badge();
     if (!socket && !(await session.get("displaced"))) connect();
   } else if (alarm.name.startsWith("handoff-timeout:")) {
     finishHandoff(alarm.name.slice("handoff-timeout:".length), {error: "The user did not click Continue within 30 minutes."});
@@ -2890,7 +2917,7 @@ async function state() {
       .sort((a, b) => (b.kind === "orbs") - (a.kind === "orbs") || (b.kind === "legacy") - (a.kind === "legacy") || (b.lastUsed ?? 0) - (a.lastUsed ?? 0))
       .map(({id, kind, name, access, lastUsed, pairedAt}) => ({id, kind, name, access, lastUsed, pairedAt})),
     // Machines asking to pair, newest first, with the code their thread shows.
-    pairRequests: Object.values((await session.get("pairRequests")) ?? {}).filter((r) => now - r.at <= PAIR_REQUEST_TTL_MS).sort((a, b) => b.at - a.at).map(({id, name, code, at}) => ({id, name, code, at})),
+    pairRequests: liveRequests(await session.get("pairRequests"), now).sort((a, b) => b.at - a.at).map(({id, name, code, at}) => ({id, name, code, at})),
   };
 }
 

@@ -403,7 +403,12 @@ test('a browser address routes to Chrome but cannot register as it; only reg can
   const stillChrome = await Promise.race([chrome.closed, Bun.sleep(200).then(() => 'open')])
   expect(stillChrome).toBe('open')
 
-  // Whoever holds reg (Chrome, from its secret) does replace it.
+  // The old shared key's gate takes only that channel: the address keeps reaching Chrome.
+  await open({ gate: root.gate })
+  expect((await banner(root.addr)).status).toBe(200)
+  expect(await Promise.race([chrome.closed, Bun.sleep(200).then(() => 'open')])).toBe('open')
+
+  // Whoever holds reg (Chrome, from its secret) does take the address, and the emptied socket closes.
   await open({ gate: other, reg: root.reg })
   expect(await chrome.closed).toBe(4001)
 })

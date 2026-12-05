@@ -46,8 +46,12 @@ The extension has no analytics, advertising or tracking, and does not sell or sh
 
 On your computer, in Chrome's extension storage:
 
-- A 256-bit setup secret (plus an optional custom reflector URL) in local storage. Rotating the key
-  replaces it, and removing the extension deletes it.
+- In local storage: a 256-bit routing secret, this browser's long-term P-256 identity key, the
+  private key of the **Orbs** entry (handed out as the orbs key), the machines you paired (name,
+  public key, what each may do, when it was last used), and an optional custom reflector URL.
+  Revoking a machine deletes its record, **New key** replaces the orbs key, and removing the
+  extension deletes all of it.
+- Machines asking to pair, and those you denied, in session storage until Chrome quits.
 - Which tabs Amp works in and what they allow, plus any step waiting for you. This lives in session
   storage, which Chrome clears when it quits.
 

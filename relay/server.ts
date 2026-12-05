@@ -63,6 +63,8 @@ type SocketData = {
   channelId?: string
   /** The channel of this browser's address, when it registered one (see `reg`). */
   aliasId?: string
+  /** The channel this socket serves, under its gate, its address, or both. */
+  slot?: Channel
   regTimer?: Timer
   countedUnregistered?: boolean
   countedSocket?: boolean
@@ -281,6 +283,8 @@ export function startRelay(options: RelayOptions = {}) {
     }
     ws.data.channelId = undefined
     ws.data.aliasId = undefined
+    slot ??= ws.data.slot
+    ws.data.slot = undefined
     if (slot) dropPending(slot)
   }
 
@@ -555,7 +559,7 @@ export function startRelay(options: RelayOptions = {}) {
           return
         }
         ws.data.regTimer = setTimeout(() => {
-          if (!ws.data.channelId) ws.close(1008, 'registration timed out')
+          if (!ws.data.slot) ws.close(1008, 'registration timed out')
         }, REGISTER_TIMEOUT_MS)
       },
       drain(ws) {
@@ -564,7 +568,7 @@ export function startRelay(options: RelayOptions = {}) {
       message(ws, raw) {
         if (!ws.data.countedSocket) return
         const text = String(raw)
-        if (!ws.data.channelId && text.length > 4096) return ws.close(1008, 'bad registration')
+        if (!ws.data.slot && text.length > 4096) return ws.close(1008, 'bad registration')
         let msg: any
         try {
           msg = JSON.parse(text)
@@ -572,7 +576,7 @@ export function startRelay(options: RelayOptions = {}) {
           return ws.close(1003, 'bad json')
         }
 
-        if (!ws.data.channelId) {
+        if (!ws.data.slot) {
           if (msg?.type !== 'register' || !validGate(msg.gate) || !validBanner(msg.banner) || (msg.reg !== undefined && !validGate(msg.reg))) {
             return ws.close(1008, 'bad registration')
           }
@@ -580,9 +584,17 @@ export function startRelay(options: RelayOptions = {}) {
           releaseUnregistered(ws)
           const channelId = channelOf(msg.gate)
           const aliasId = msg.reg ? addrChannelOf(addrOf(msg.reg)) : undefined
+          // Each registration takes over only the channels it proves: the old shared key's gate
+          // can't take a browser's address away, nor the address its gate. A socket left serving
+          // neither is closed as replaced.
           for (const id of [channelId, aliasId]) {
             const previous = id ? channels.get(id) : undefined
-            if (previous && previous.ws !== ws) {
+            if (!previous || previous.ws === ws) continue
+            const old = previous.ws.data
+            channels.delete(id!)
+            if (old.channelId === id) old.channelId = undefined
+            if (old.aliasId === id) old.aliasId = undefined
+            if (!old.channelId && !old.aliasId) {
               unregisterChannels(previous.ws)
               previous.ws.close(4001, 'replaced')
             }
@@ -590,6 +602,7 @@ export function startRelay(options: RelayOptions = {}) {
           ws.data.channelId = channelId
           ws.data.aliasId = aliasId
           const slot: Channel = { ws, banner: msg.banner, pending: new Map(), uploads: 0 }
+          ws.data.slot = slot
           channels.set(channelId, slot)
           if (aliasId) channels.set(aliasId, slot)
           sendWs(ws, JSON.stringify({ type: 'registered' }), true)
@@ -604,7 +617,7 @@ export function startRelay(options: RelayOptions = {}) {
         }
 
         if (msg?.type === 'res_part' && typeof msg.relay_id === 'string' && typeof msg.chunk === 'string') {
-          const slot = channels.get(ws.data.channelId)
+          const slot = ws.data.slot
           const p = slot?.pending.get(msg.relay_id)
           if (!p || p.inputDone || !msg.chunk.length) return
           const bytes = encoder.encode(msg.chunk)
@@ -655,7 +668,7 @@ export function startRelay(options: RelayOptions = {}) {
         }
 
         if (msg?.type === 'res' && typeof msg.relay_id === 'string') {
-          const slot = channels.get(ws.data.channelId)
+          const slot = ws.data.slot
           const p = slot?.pending.get(msg.relay_id)
           if (!p) return
           if (msg.error === 'unauthorized') {
