@@ -2560,7 +2560,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await connect();
       return {};
     }
-    if (message.action === "lend") await lend(message.tabId);
+    // Keep this tab only keeps a tab Amp opened; a second click once it is kept does nothing,
+    // so only Lend on this site moves a lent tab's site.
+    if (message.action === "lend" && !(message.keep && !(await getAmpTabs())[message.tabId]?.opened)) await lend(message.tabId);
     if (message.action === "stop") await stop(Number(message.tabId));
     if (message.action === "access") await setAccess(Number(message.tabId), message.access);
     if (message.action === "openTabs") await setOpeningAllowed(!!message.enabled);

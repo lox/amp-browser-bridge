@@ -113,7 +113,7 @@ $("openSetup").onclick = $("setupLink").onclick = (event) => {
   event.preventDefault();
   openSetup();
 };
-$("lend").onclick = () => ask({action: "lend", tabId: activeTab});
+$("lend").onclick = () => ask({action: "lend", tabId: activeTab, keep: $("lend").textContent === "Keep this tab"});
 $("stop").onclick = () => ask({action: "stop", tabId: activeTab});
 $("continue").onclick = () => ask({action: "continue", tabId: activeTab});
 for (const b of $("access").querySelectorAll("button")) b.onclick = () => ask({action: "access", tabId: activeTab, access: b.dataset.access});
