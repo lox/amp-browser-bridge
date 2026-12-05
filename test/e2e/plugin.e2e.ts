@@ -160,6 +160,8 @@ check('aborted handoff tool cancels and removes the card', cr.err && cardLeft ==
 {
   const n = dialogs.length
   const off = await run('browser_navigate', { url: 'http://localhost:8765/' })
+  const mail = await run('browser_navigate', { url: 'mailto:someone@example.com' })
+  check('a non-http URL is refused as such, not as off-site', /http\(s\) URL/.test(mail.err ?? '') && dialogs.length === n, mail)
   check('navigating off a site-limited tab is refused before the user is asked', /limited to http:\/\/127.0.0.1:8765/.test(off.err ?? '') && dialogs.length === n, off)
 }
 await access('any')

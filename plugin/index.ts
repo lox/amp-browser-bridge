@@ -70,6 +70,8 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     if (url.hostname === 'chromewebstore.google.com' || (url.hostname === 'chrome.google.com' && /^\/webstore(\/|$)/.test(url.pathname))) {
       throw new Error("Chrome never lets extensions control Chrome Web Store pages (chromewebstore.google.com and chrome.google.com/webstore), so Amp can't open or use this page, now or on a retry. Ask the user to do this step in Chrome by hand.")
     }
+    // The extension refuses other schemes on every tab, so no access setting would help.
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('navigate needs an absolute http(s) URL.')
     // The extension refuses another site on a tab limited to one; say so before asking the user.
     if (tab?.access === 'site' && tab.domain != null) {
       const on = tab.domain ? url.protocol === new URL(tab.site).protocol && (url.hostname === tab.domain || url.hostname.endsWith(`.${tab.domain}`)) : url.origin === tab.site
