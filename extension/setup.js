@@ -57,11 +57,12 @@ function render(s) {
 
   const TODO_LEND = `Open the page you want help with, click the Amp Browser Bridge icon in Chrome's toolbar
     (pin it from the puzzle-piece menu), and choose <b>Lend this tab</b>. Then ask Amp about it.`;
-  const waiting = s.handoffs.find((h) => h.lent);
-  const [one] = s.lends;
-  if (waiting) step("lent", "wait", html`Amp is waiting for you on a lent tab: ${waiting.message}`);
-  else if (s.lends.length > 1) step("lent", "ok", html`${s.lends.length} tabs lent: ${s.lends.map((l) => l.title || l.url).join(", ")}`);
-  else if (one) step("lent", "ok", html`Lent ${one.allowActions ? "with clicks and typing allowed" : "read-only"}: ${one.title || one.url}`);
+  const [waiting] = s.handoffs;
+  const lent = s.tabs.filter((t) => !t.opened);
+  const [one] = lent;
+  if (waiting) step("lent", "wait", html`Amp is waiting for you in one of its tabs: ${waiting.message}`);
+  else if (lent.length > 1) step("lent", "ok", html`${lent.length} tabs lent: ${lent.map((t) => t.title || t.url).join(", ")}`);
+  else if (one) step("lent", "ok", html`Lent ${one.access === "read" ? "read only" : "with clicks and typing allowed"}: ${one.title || one.url}`);
   else step("lent", "", TODO_LEND);
 }
 

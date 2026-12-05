@@ -17,18 +17,18 @@ const mineGroup = await ev(`chrome.tabs.group({tabIds: [${mine}]}).then(g => chr
 await ev(`chrome.tabs.group({tabIds: [${tab}]}).then(g => chrome.tabGroups.update(g, {title: 'Work', color: 'blue'}))`)
 await message({ action: 'lend', tabId: tab })
 check("lent tab is in a new Amp group, not the user's", (await groupOf(tab)) === 'Amp' && (await groupId(tab)) !== mineGroup)
-check('the lent tab stays grouped', (await message({ action: 'state' })).lends.length === 1 && (await groupOf(tab)) === 'Amp')
+check('the lent tab stays grouped', (await message({ action: 'state' })).tabs.length === 1 && (await groupOf(tab)) === 'Amp')
 
 // An idle worker restart keeps session storage, so the group must stay.
 ;({ send: sw } = await restartWorker())
 await Bun.sleep(800)
-check('worker restart while lent keeps the group', (await message({ action: 'state' })).lends.length === 1 && (await groupOf(tab)) === 'Amp')
+check('worker restart while lent keeps the group', (await message({ action: 'state' })).tabs.length === 1 && (await groupOf(tab)) === 'Amp')
 
 // Reload on chrome://extensions, as after a change to extension/: session storage is wiped and a
 // fresh worker starts.
 ;({ send: sw } = await reloadExtension())
 await Bun.sleep(800)
-check('after extension reload nothing is lent', (await message({ action: 'state' })).lends.length === 0)
+check('after extension reload nothing is lent', (await message({ action: 'state' })).tabs.length === 0)
 check('after extension reload it reconnects without pairing again', await until(async () => (await message({ action: 'state' })).connected))
 check('after extension reload the lent tab is back in Work', (await groupOf(tab)) === 'Work', await groupOf(tab))
 check("the user's own green \"Amp\" group is untouched", (await groupId(mine)) === mineGroup)

@@ -23,7 +23,7 @@ const initialKey = await readSetupKey()
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', tabId, allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 
 // Strip `amp` from PATH to match a locked-down runner service like wandi-gateway.
 const noAmpPath = (process.env.PATH ?? '')
@@ -52,7 +52,8 @@ const makeCtx = (thread: string, allowForThread = false) => ({
 })
 const run = async (name: string, input: any, c: any) => {
   try {
-    return { ok: await tools.get(name).execute(input, c) }
+    // Every page tool names its Amp tab.
+    return { ok: await tools.get(name).execute(name === 'browser_status' ? input : { tab: tabId, ...input }, c) }
   } catch (e: any) {
     return { err: e.message as string }
   }
@@ -79,7 +80,7 @@ check('BROWSER_BRIDGE_KEY works on a runner without amp on PATH', JSON.parse(fir
   `
   const child = Bun.spawn([process.execPath, '-e', script], { env: { ...process.env }, stdout: 'pipe', stderr: 'inherit' })
   const out = JSON.parse((await new Response(child.stdout).text()).trim())
-  check('second runner process connects concurrently without binding a port', out.extension_connected === true && out.tab?.url === `${PAGE}/`, out)
+  check('second runner process connects concurrently without binding a port', out.extension_connected === true && out.tabs?.[0]?.url === `${PAGE}/`, out)
 }
 
 // Handoff survives an MV3 service worker restart (which rotates Chrome's ephemeral ECDH key -> HTTP 409 refresh on polls).

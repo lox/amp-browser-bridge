@@ -1,7 +1,7 @@
 import type { PluginAPI, PluginToolContext } from '@ampcode/plugin'
 import { createClient, type BridgeClient } from './crypto'
 
-export const description = 'Lets Amp threads across orbs and runners use one Chrome tab you lend, or background tabs they open, end-to-end encrypted through a blind reflector.'
+export const description = 'Lets Amp threads across orbs and runners use the Chrome tabs you lend, and background tabs they open, end-to-end encrypted through a blind reflector.'
 
 let cachedKey = ''
 let cachedClient: BridgeClient | null = null
@@ -28,7 +28,7 @@ async function call(client: BridgeClient, ctx: PluginToolContext, tool: string, 
 
 // ---- Approval for actions that change the page ----
 
-/** "Allow for this thread" answers, scoped to browser key, thread, lent tab (or the thread's own tabs) and site. */
+/** "Allow for this thread" answers, scoped to browser key, thread and site, on every Amp tab. */
 const allowed = new Set<string>()
 
 async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
@@ -47,27 +47,16 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     }
   }
   // Don't ask the user to approve something the extension will refuse anyway.
-  const { extension_connected, tab: picked, tabs: lent = [], agent_tabs } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
+  const { extension_connected, tabs = [], can_open_tabs } = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
-  type Lent = { tab: number; site: string; allow_actions: boolean }
-  // A lent tab: the one named, or the only one lent.
-  if (tool !== 'open_tab' && input.tab == null && lent.length > 1) {
-    throw new Error(`${lent.length} tabs are lent (${lent.map((t: Lent) => t.tab).join(', ')}), so pass the one you mean as tab. browser_status lists them with their titles and URLs; ask the user if it isn't clear which.`)
-  }
-  const tab: Lent | undefined = tool === 'open_tab' ? undefined : input.tab == null ? picked ?? undefined : lent.find((t: Lent) => t.tab === input.tab)
-  const own = tool === 'open_tab' || (input.tab != null && !tab)
-  if (own) {
-    if (!agent_tabs?.enabled) {
-      throw new Error(input.tab == null
-        ? 'The user has not let Amp open its own tabs. Ask them to turn on "Let Amp open its own tabs" in the extension popup.'
-        : `Tab ${input.tab} is not lent, and the user has not let Amp open its own tabs. browser_status lists the lent tabs.`)
-    }
-    if (input.tab != null && !agent_tabs.tabs.some((t: { tab: number }) => t.tab === input.tab)) throw new Error(`Tab ${input.tab} is neither lent nor one of this thread's tabs. browser_status lists them; open one with browser_open_tab.`)
+  type AmpTab = { tab: number; site: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
+  let tab: AmpTab | undefined
+  if (tool === 'open_tab') {
+    if (!can_open_tabs) throw new Error('The user has not let Amp open tabs. Ask them to turn on "Let Amp open tabs" in the extension popup, or to lend a tab.')
   } else {
-    if (!tab) throw new Error('No tab is lent. Ask the user to open the page and click Lend this tab in the extension popup, or open a tab of your own with browser_open_tab.')
-    if (!tab.allow_actions) throw new Error(`Tab ${tab.tab} is lent read-only. Ask the user to turn on "Allow clicks, typing and navigation" for it in the extension popup.`)
-    // The action goes to the tab the user approves it on, even if the user lends another meanwhile.
-    input.tab = tab.tab
+    tab = tabs.find((t: AmpTab) => t.tab === input.tab)
+    if (!tab) throw new Error(`Tab ${input.tab} isn't an Amp tab. browser_status lists the tabs the user lent and the tabs Amp opened; ask the user to lend the page, or open it with browser_open_tab.`)
+    if (tab.access === 'read') throw new Error(`Tab ${tab.tab} is read only. Ask the user to let Amp act on it in the extension popup.`)
   }
   let url: URL | null = null
   let d: { role?: string; name?: string; url: string; secret?: boolean; doc?: string; focused?: number; token?: string; crop?: string } | null = null
@@ -94,16 +83,16 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     // A value the prompt hid stays hidden in the result, even if the field stops being a password.
     if (tool === 'fill' && d?.secret) input.secret = true
   }
-  // An allowance covers one browser key and one thread on one site, in one lent tab or the thread's own tabs.
+  // An allowance covers one browser key and one thread on one site, in every Amp tab.
   const site = url ? url.origin : new URL(d!.url).origin
-  const key = `${client.gateId} ${ctx.thread.id} ${own ? 'own' : `lent ${tab!.tab}`} ${site}`
+  const key = `${client.gateId} ${ctx.thread.id} ${site}`
   if (allowed.has(key)) return
   let what: string
   if (url) {
     what =
       tool === 'open_tab'
         ? `Open ${url.href} (site **${url.origin}**) in a new background tab.`
-        : `Open ${url.href} (site **${url.origin}**) in ${own ? `Amp's tab ${input.tab}` : `the tab lent on ${tab!.site}`}.`
+        : `Open ${url.href} (site **${url.origin}**) in tab ${tab!.tab}.`
   } else {
     const element = d!.role ? `${d!.role}${d!.name ? ` “${d!.name}”` : ''}` : 'the focused element'
     const enter = input.submit ? ', then press Enter' : ''
@@ -131,7 +120,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   const answer = await ctx.ui.select({
     title: `Amp wants to ${tool} in your browser`,
     message: what,
-    options: ['Allow once', `Allow on ${site} ${own ? "in this thread's own tabs" : lent.length > 1 ? `in lent tab ${tab!.tab}` : 'in the lent tab'} for this thread`, 'Deny'],
+    options: ['Allow once', `Allow on ${site} for this thread`, 'Deny'],
     requireHuman: true,
   })
   if (answer?.startsWith('Allow on ')) allowed.add(key)
@@ -158,26 +147,26 @@ export function challengeAdvice(c: Challenge): string {
 // ---- Tools ----
 
 const ref = { type: 'string', description: 'Element ref such as e12 from the latest browser_snapshot of the same tab.' }
-const tab = { type: 'number', description: 'A lent tab id from browser_status, or one of your own tabs from browser_open_tab. Omit only when exactly one tab is lent.' }
-/** Tools that change the page: the extension refuses them on a read-only tab, and the user approves each. */
+const tab = { type: 'number', description: 'The Amp tab to use: an id from browser_status (tabs the user lent and tabs Amp opened) or from browser_open_tab.' }
+/** Tools that change the page: the extension refuses them on a read only tab, and the user approves each. */
 const MUTATING = new Set(['click', 'type', 'fill', 'press', 'select', 'navigate'])
 const tools: { name: string; title: string; description: string; properties?: Record<string, object>; required?: string[]; defer?: boolean }[] = [
   // The only tool in every thread's tool list, so a thread knows what "I lent you a tab" means
   // without first searching for the deferred browser_* tools.
-  { name: 'status', title: 'Browser status', defer: false, description: "Amp Browser Bridge: the user can lend you a tab in their own Chrome through its extension. Call this first when the user says they lent (or will lend) you a tab, or asks you to use their browser, their Chrome or a site they're signed in to; don't use agent-browser or a sandbox browser for that. It reports whether their Chrome is connected, every lent tab (\`tabs\`: id, title, URL, whether it allows actions, and the thread that last used it), and how this thread's latest handoff stands (waiting, continued or ended). Lent tabs are shared: any thread may use any of them, so when several are lent pass the id of the one the user meant as \`tab\`, and don't use a tab another thread is working in. Call it again after a browser_handoff call fails. When it returns `next`, tell the user that step and wait for them; don't retry. The other browser_* tools (snapshot, screenshot, click, type, navigate, handoff and more) may come through tool_search." },
-  { name: 'open_tab', title: 'Open tab', description: "Open a URL in a new background tab of your own, in a collapsed Amp tab group, and return its `tab` id for the other tools. Only you can use it; it closes after 10 idle minutes. Needs the user's approval and their \"Let Amp open its own tabs\" setting. Close it with browser_close_tab when done. Like browser_navigate, it reports a bot check or block page in challenge and next.", properties: { url: { type: 'string' } }, required: ['url'] },
-  { name: 'close_tab', title: 'Close tab', description: 'Close one of your own tabs.', properties: { tab }, required: ['tab'] },
-  { name: 'snapshot', title: 'Read page', description: "Outline of a tab's accessibility tree, with refs (e1, e2, ...) on interactive elements for the action tools; refs expire when the page changes. Work in a loop: read the page, act with the narrowest tool, then read it again to check, since an action that returned may not have worked. If the page is a bot check or block page, the outline starts with what to do instead.", properties: { tab } },
-  { name: 'screenshot', title: 'Screenshot', description: "JPEG of a tab's viewport, plus its CSS pixel dimensions for coordinate clicks.", properties: { tab } },
-  { name: 'wait_for', title: 'Wait for page', description: 'Wait until the page shows text, its URL contains url, or an element with role (and name) appears; all given conditions must hold. Fails after timeout_ms. Read the page again afterwards.', properties: { text: { type: 'string', description: 'Text on the page; case-insensitive.' }, url: { type: 'string', description: 'A substring of the URL.' }, role: { type: 'string', description: 'A role as browser_snapshot shows it, such as button or heading.' }, name: { type: 'string', description: "Part of the element's name; needs role." }, timeout_ms: { type: 'number', description: 'Default 10000, at most 20000.' }, tab } },
-  { name: 'scroll', title: 'Scroll', description: 'Scroll the page by delta_y pixels (negative scrolls up).', properties: { delta_y: { type: 'number' }, tab }, required: ['delta_y'] },
-  { name: 'click', title: 'Click', description: 'Click an element by ref (preferred, from browser_snapshot), or at viewport CSS coordinates x and y (from browser_screenshot, for canvas or unlabelled UI). The user approves each action unless they allowed this thread.', properties: { ref, x: { type: 'number', description: 'Horizontal CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, y: { type: 'number', description: 'Vertical CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, tab } },
-  { name: 'type', title: 'Type', description: "Replace a field's contents by ref; submit presses Enter afterwards. Needs the user's approval. Use browser_fill for passwords and one-time codes.", properties: { ref, text: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'text'] },
-  { name: 'fill', title: 'Fill field', description: "Like browser_type, but on password and one-time-code fields the value is hidden in the approval prompt and the result. Only enter credentials the user gave you; otherwise hand off. Needs the user's approval.", properties: { ref, value: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'value'] },
-  { name: 'press', title: 'Press key', description: "Press a key such as Enter, Escape, Tab or ArrowDown, optionally with Shift+, Control+, Alt+ or Meta+. With ref it focuses that element first; without, the key goes to whatever has focus. Needs the user's approval.", properties: { key: { type: 'string' }, ref, tab }, required: ['key'] },
-  { name: 'select', title: 'Select option', description: "Choose an option of a <select> by ref, by its value or label. For a custom dropdown, click it, then click the option. Needs the user's approval.", properties: { ref, value: { type: 'string', description: "The option's value or label." }, tab }, required: ['ref', 'value'] },
-  { name: 'navigate', title: 'Navigate', description: "Load an HTTP(S) URL in a tab and wait for it to load. Needs the user's approval; the lent tab stays on its lent site unless the user allowed other sites. Returns url and title, plus download when the URL started a download instead of loading a page (the tab stays where it was); when the page is a bot check (Cloudflare, a captcha wall) or an \"access denied\" block page, also challenge and next: follow next, usually browser_handoff, and never retry the navigation.", properties: { url: { type: 'string' }, tab }, required: ['url'] },
-  { name: 'handoff', title: 'Hand tab to user', description: 'Show the user a card on a tab and wait (up to 30 minutes) until they click Continue. Use for logins, 2FA, captchas, bot checks and payments; never solve a captcha or do those yourself, and don\'t retry a site that blocks you. If an earlier call failed while this thread\'s card was still showing, calling it again waits for that card instead of showing a new one.', properties: { message: { type: 'string', description: 'What the user should do, e.g. "Sign in to GitHub, then click Continue".' }, tab }, required: ['message'] },
+  { name: 'status', title: 'Browser status', defer: false, description: "Amp Browser Bridge: the user can lend you tabs in their own Chrome through its extension. Call this first when the user says they lent (or will lend) you a tab, or asks you to use their browser, their Chrome or a site they're signed in to; don't use agent-browser or a sandbox browser for that. It reports whether their Chrome is connected, every Amp tab (\`tabs\`: id, title, URL, access, site, whether Amp opened it, and the thread that last used it), whether you may open tabs (\`can_open_tabs\`), and how this thread's latest handoff stands (waiting, continued or ended). Amp tabs are shared: any thread may use any of them. Every other browser_* tool takes the \`tab\` id; pick the one the user meant, ask if it isn't clear, and don't use a tab another thread is working in. Call it again after a browser_handoff call fails. When it returns `next`, tell the user that step and wait for them; don't retry. The other browser_* tools (snapshot, screenshot, click, type, navigate, handoff and more) may come through tool_search." },
+  { name: 'open_tab', title: 'Open tab', description: "Open a URL in a new background tab in the green Amp tab group, and return its `tab` id for the other tools. Like every Amp tab, any thread may use it; it closes after 10 idle minutes. Needs the user's approval and their \"Let Amp open tabs\" setting. Close it with browser_close_tab when done. Like browser_navigate, it reports a bot check or block page in challenge and next.", properties: { url: { type: 'string' } }, required: ['url'] },
+  { name: 'close_tab', title: 'Close tab', description: 'Close a tab Amp opened. Tabs the user lent stay open; only they can stop lending them.', properties: { tab }, required: ['tab'] },
+  { name: 'snapshot', title: 'Read page', description: "Outline of a tab's accessibility tree, with refs (e1, e2, ...) on interactive elements for the action tools; refs expire when the page changes. Work in a loop: read the page, act with the narrowest tool, then read it again to check, since an action that returned may not have worked. If the page is a bot check or block page, the outline starts with what to do instead.", properties: { tab }, required: ['tab'] },
+  { name: 'screenshot', title: 'Screenshot', description: "JPEG of a tab's viewport, plus its CSS pixel dimensions for coordinate clicks.", properties: { tab }, required: ['tab'] },
+  { name: 'wait_for', title: 'Wait for page', description: 'Wait until the page shows text, its URL contains url, or an element with role (and name) appears; all given conditions must hold. Fails after timeout_ms. Read the page again afterwards.', properties: { text: { type: 'string', description: 'Text on the page; case-insensitive.' }, url: { type: 'string', description: 'A substring of the URL.' }, role: { type: 'string', description: 'A role as browser_snapshot shows it, such as button or heading.' }, name: { type: 'string', description: "Part of the element's name; needs role." }, timeout_ms: { type: 'number', description: 'Default 10000, at most 20000.' }, tab }, required: ['tab'] },
+  { name: 'scroll', title: 'Scroll', description: 'Scroll the page by delta_y pixels (negative scrolls up).', properties: { delta_y: { type: 'number' }, tab }, required: ['delta_y', 'tab'] },
+  { name: 'click', title: 'Click', description: 'Click an element by ref (preferred, from browser_snapshot), or at viewport CSS coordinates x and y (from browser_screenshot, for canvas or unlabelled UI). The user approves each action unless they allowed this thread.', properties: { ref, x: { type: 'number', description: 'Horizontal CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, y: { type: 'number', description: 'Vertical CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, tab }, required: ['tab'] },
+  { name: 'type', title: 'Type', description: "Replace a field's contents by ref; submit presses Enter afterwards. Needs the user's approval. Use browser_fill for passwords and one-time codes.", properties: { ref, text: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'text', 'tab'] },
+  { name: 'fill', title: 'Fill field', description: "Like browser_type, but on password and one-time-code fields the value is hidden in the approval prompt and the result. Only enter credentials the user gave you; otherwise hand off. Needs the user's approval.", properties: { ref, value: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'value', 'tab'] },
+  { name: 'press', title: 'Press key', description: "Press a key such as Enter, Escape, Tab or ArrowDown, optionally with Shift+, Control+, Alt+ or Meta+. With ref it focuses that element first; without, the key goes to whatever has focus. Needs the user's approval.", properties: { key: { type: 'string' }, ref, tab }, required: ['key', 'tab'] },
+  { name: 'select', title: 'Select option', description: "Choose an option of a <select> by ref, by its value or label. For a custom dropdown, click it, then click the option. Needs the user's approval.", properties: { ref, value: { type: 'string', description: "The option's value or label." }, tab }, required: ['ref', 'value', 'tab'] },
+  { name: 'navigate', title: 'Navigate', description: "Load an HTTP(S) URL in a tab and wait for it to load. Needs the user's approval; a tab limited to one site stays on it unless the user allows any site. Returns url and title, plus download when the URL started a download instead of loading a page (the tab stays where it was); when the page is a bot check (Cloudflare, a captcha wall) or an \"access denied\" block page, also challenge and next: follow next, usually browser_handoff, and never retry the navigation.", properties: { url: { type: 'string' }, tab }, required: ['url', 'tab'] },
+  { name: 'handoff', title: 'Hand tab to user', description: 'Show the user a card on a tab and wait (up to 30 minutes) until they click Continue. Use for logins, 2FA, captchas, bot checks and payments; never solve a captcha or do those yourself, and don\'t retry a site that blocks you. If an earlier call failed while this thread\'s card was still showing, calling it again waits for that card instead of showing a new one.', properties: { message: { type: 'string', description: 'What the user should do, e.g. "Sign in to GitHub, then click Continue".' }, tab }, required: ['message', 'tab'] },
 ]
 
 async function handoff(client: BridgeClient, ctx: PluginToolContext, message: string, tab: unknown) {
@@ -221,7 +210,7 @@ export default async function (amp: PluginAPI) {
         if (t.name === 'status') {
           const s = await client.request(ctx.thread.id, '/status', { signal: ctx.signal })
           if (!s.extension_connected) return JSON.stringify({ ...s, next: 'Ask the user to open Chrome; the extension connects by itself.' })
-          if (!s.tabs?.length && !s.agent_tabs?.enabled) return JSON.stringify({ ...s, next: 'Ask the user to open the page and click Lend this tab in the extension popup.' })
+          if (!s.tabs?.length && !s.can_open_tabs) return JSON.stringify({ ...s, next: 'Ask the user to open the page and click Lend this tab in the extension popup.' })
           if (s.handoff?.state === 'waiting') return JSON.stringify({ ...s, next: 'Your handoff card is still waiting for the user. Call browser_handoff again to wait for it; the tab stays theirs until they click Continue.' })
           return JSON.stringify(s)
         }

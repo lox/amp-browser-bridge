@@ -25,7 +25,8 @@ await plugin({
 const dialogs: any[] = []
 let answer = 'Allow once'
 const ctx = (thread = 'T-00000000-0000-0000-0000-0000000000c1') => ({ thread: { id: thread }, signal: new AbortController().signal, ui: { select: async (o: any) => (dialogs.push(o), answer) }, logger: { log() {} } })
-const run = async (name: string, input: any = {}, c: any = ctx()) => { try { return { ok: await tools.get(name).execute(input, c) } } catch (e: any) { return { err: e.message as string } } }
+// Every page tool names its Amp tab; tests that pass another tab override it.
+const run = async (name: string, input: any = {}, c: any = ctx()) => { try { return { ok: await tools.get(name).execute(['browser_status', 'browser_open_tab'].includes(name) ? input : { tab: tabId, ...input }, c) } } catch (e: any) { return { err: e.message as string } } }
 const snapshot = async () => (await run('browser_snapshot')).ok as string
 const ref = (re: RegExp, s: string) => s.split('\n').find((l) => re.test(l))?.match(/\[(e\d+)\]/)?.[1]
 
@@ -36,32 +37,34 @@ const ref = (re: RegExp, s: string) => s.split('\n').find((l) => re.test(l))?.ma
   // A thread only sees undeferred tools before it searches, so "I lent you a tab" has to land on browser_status.
   const upFront = names.filter((t) => tools.get(t).defer === false)
   check('only browser_status is in the tool list up front, and it says what lending means', upFront.join() === 'browser_status' && /lent \(or will lend\) you a tab/.test(tools.get('browser_status').description), upFront)
+  const optional = names.filter((t) => !['browser_status', 'browser_open_tab'].includes(t) && !tools.get(t).inputSchema.required.includes('tab'))
+  check('every page tool requires tab', optional.length === 0, optional)
 }
 
 check('extension connects through the reflector', await until(async () => JSON.parse((await run('browser_status')).ok ?? '{}').extension_connected))
 const lend = (tabId: number) => message({ action: 'lend', tabId })
-const permissions = (allowActions: boolean, anyOrigin: boolean) => message({ action: 'permissions', tabId, allowActions, anyOrigin })
+const access = (to: 'read' | 'site' | 'any') => message({ action: 'access', tabId, access: to })
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await lend(tabId)
-await permissions(false, false)
+await access('read')
 
 const status = JSON.parse((await run('browser_status')).ok)
-check('status: connected, lent read-only', status.extension_connected && status.tab?.allow_actions === false, status)
+check('status: connected, one Amp tab, read only', status.extension_connected && status.tabs?.length === 1 && status.tabs[0].tab === tabId && status.tabs[0].access === 'read' && status.can_open_tabs === false, status)
 const snap = await snapshot()
 check('snapshot text has title, url and outline', snap.startsWith(`Bridge test page\n${PAGE}/`) && ref(/button "Press me"/, snap), snap)
 const ro = await run('browser_click', { ref: ref(/button "Press me"/, snap) })
-check('read-only: refused before asking the user', /read-only/.test(ro.err ?? '') && dialogs.length === 0, ro)
+check('read only: refused before asking the user', /read only/.test(ro.err ?? '') && dialogs.length === 0, ro)
 
-await permissions(true, false)
+await access('site')
 answer = 'Deny'
 const denied = await run('browser_click', { ref: ref(/button "Press me"/, snap) })
 check('deny: tool fails and nothing is clicked', /denied/.test(denied.err ?? '') && !(await snapshot()).includes('Clicked!'), denied)
 check('dialog names the element and requires a human', /button “Press me” on http:\/\/127.0.0.1:8765\//.test(dialogs[0]?.message) && dialogs[0]?.requireHuman === true, dialogs[0])
 answer = 'Allow once'
 check('allow once: click lands', (await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })).ok && (await snapshot()).includes('"Clicked!"'))
-answer = `Allow on ${PAGE} in the lent tab for this thread`
+answer = `Allow on ${PAGE} for this thread`
 const before = dialogs.length
 await run('browser_type', { ref: ref(/textbox "Search"/, await snapshot()), text: 'from plugin', submit: true })
 check('type dialog quotes the text', /from plugin/.test(dialogs.at(-1).message) && /press Enter/.test(dialogs.at(-1).message))
@@ -72,6 +75,19 @@ check('allow for this thread: no second dialog', dialogs.length === before + 1, 
   const n = dialogs.length
   await run('browser_type', { ref: ref(/textbox "Search"/, (await run('browser_snapshot', {}, c2)).ok as string), text: 'c2' }, c2)
   check('another thread shares the tab but asks for itself', dialogs.length === n + 1, dialogs.length - n)
+}
+// The allowance covers every Amp tab on that site, including one Amp opens.
+{
+  await message({ action: 'openTabs', enabled: true })
+  const n = dialogs.length
+  const opened = JSON.parse((await run('browser_open_tab', { url: `${PAGE}/other.html` })).ok ?? '{}').tab
+  const s = JSON.parse((await run('browser_status')).ok)
+  check('status lists the opened tab next to the lent one', s.tabs.length === 2 && s.tabs.some((t: any) => t.tab === opened && t.opened_by_amp) && s.can_open_tabs === true, s)
+  await run('browser_navigate', { tab: opened, url: `${PAGE}/` })
+  check('an allowance on a site covers every Amp tab on it, with no new dialog', Number.isInteger(opened) && dialogs.length === n, dialogs.length - n)
+  check('the thread may close a tab Amp opened', /closed/.test((await run('browser_close_tab', { tab: opened })).ok ?? ''))
+  check('but not one the user lent', /only they can stop lending/.test((await run('browser_close_tab')).err ?? ''))
+  await message({ action: 'openTabs', enabled: false })
 }
 
 const shot = (await run('browser_screenshot')).ok as any
@@ -141,14 +157,14 @@ const cardLeft = (await page('Runtime.evaluate', { expression: '!!document.getEl
 check('aborted handoff tool cancels and removes the card', cr.err && cardLeft === false, { cr, cardLeft })
 
 // "Allow on <site> for this thread" doesn't carry over to another site.
-await permissions(true, true)
+await access('any')
 answer = 'Allow once'
 const n0 = dialogs.length
 await run('browser_navigate', { url: 'http://localhost:8765/' })
 check('navigate dialog shows the normalised URL and site', /http:\/\/localhost:8765\/ \(site \*\*http:\/\/localhost:8765\*\*\)/.test(dialogs.at(-1)?.message ?? ''), dialogs.at(-1)?.message)
 await Bun.sleep(500)
 await lend(tabId)
-await permissions(true, false)
+await access('site')
 await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })
 check('allowance on one site does not cover another', dialogs.length === n0 + 2, dialogs.length - n0)
 await message({ action: 'stop', tabId })
