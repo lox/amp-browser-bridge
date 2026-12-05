@@ -1222,12 +1222,14 @@ function hitMatchesPrimary(h) {
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
   // Shared structural focus containers may have tabindex=-1, but shared actions still intercept clicks.
   for (let n = h; n; n = n.parentNode || n.host) {
     if (n.matches?.(NESTED)) return false;
-    if (n.hasAttribute?.("tabindex") && (!n.contains(this) || n.tabIndex >= 0)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
   }
-  return true;
+  return "label";
 }
 
 function hitMatchesFallback(h) {
@@ -1247,12 +1249,46 @@ function hitMatchesFallback(h) {
   }
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
   // Label activation bubbles through shared ancestors too; only their structural focus is exempt.
   for (let n = h; n; n = n.parentNode || n.host) {
     if (n.matches?.(NESTED)) return false;
-    if (n.hasAttribute?.("tabindex") && (!n.contains(this) || n.tabIndex >= 0)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
   }
-  return true;
+  return "label";
+}
+
+/** Whether a negative-tabindex container exempted by a label hit has its own click listener. */
+async function labelFocusHasListeners(target, backendNodeId) {
+  const objectGroup = `label-focus:${crypto.randomUUID()}`;
+  try {
+    const executionContextId = await world(target);
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId, objectGroup});
+    const {result} = await cdp(target, "Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: function () {
+        const nodes = [];
+        for (let n = this; n; n = n.parentNode || n.host) {
+          if (n.hasAttribute?.("tabindex") && n.tabIndex < 0) nodes.push(n);
+        }
+        return nodes;
+      }.toString(),
+      objectGroup,
+    });
+    const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
+    for (const item of items) {
+      if (!/^\d+$/.test(item.name)) continue;
+      const {node} = await cdp(target, "DOM.describeNode", {objectId: item.value.objectId});
+      // Resolve in the page's world to inspect its listeners, not only isolated-world listeners.
+      const {object: pageNode} = await cdp(target, "DOM.resolveNode", {backendNodeId: node.backendNodeId, objectGroup});
+      const {listeners} = await cdp(target, "DOMDebugger.getEventListeners", {objectId: pageNode.objectId});
+      if (listeners.some((l) => l.type === "click")) return true;
+    }
+    return false;
+  } finally {
+    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
+  }
 }
 
 async function describeNodeBrief(frame, backendNodeId) {
@@ -1365,7 +1401,9 @@ async function uncovered(target, backendNodeId, ref) {
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-      const ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      let ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      // Native input hits don't redirect activation through a label's potentially different ancestors.
+      if (ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
         if (recordBlocker && !blocker) {
           const who = await describeNodeBrief(target, hit.backendNodeId);

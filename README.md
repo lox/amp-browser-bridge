@@ -51,7 +51,7 @@ Popup controls:
 - **Allow other sites** - lets Amp navigate to other sites. If this is off and you navigate away yourself, Amp is blocked until you go back.
 - **Release to other threads** - frees the tab from the current thread (one thread holds it at a time, with a 10-minute idle timeout) without ending the lend. **Stop lending** disconnects the tab.
 
-If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, Amp clicks its label instead. A shared container's `tabindex="-1"`, such as on a dialog, does not by itself block that fallback. Actionable ancestors (even shared ones), ancestors in the Tab order, and separate focusable wrappers around the label do block it. Overlapping clickable elements keep their own refs: overlap alone does not prove they perform the same action.
+If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, Amp clicks its label instead. A shared container's `tabindex="-1"`, such as on a dialog, does not by itself block that fallback, provided the container has no click listener of its own. Actionable ancestors (even shared ones), ancestors in the Tab order, and separate focusable wrappers around the label do block it. Overlapping clickable elements keep their own refs: overlap alone does not prove they perform the same action.
 
 ### Background tabs
 

@@ -109,25 +109,38 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
   check('click on a plain text input', tb.result, tb)
-  for (const kind of ['button', 'tabbable group']) {
-    if (kind === 'tabbable group') await pg('Runtime.evaluate', { expression: `(() => {
+  for (const kind of ['button', 'tabbable group', 'inline listener group', 'listener group']) {
+    if (kind !== 'button') await pg('Runtime.evaluate', { expression: `(() => {
       const row = document.getElementById('shared-action');
       row.setAttribute('role', 'group');
-      row.tabIndex = 0;
+      row.tabIndex = ${kind === 'tabbable group' ? 0 : -1};
+      if (${kind === 'listener group'}) {
+        row.testHandler = row.onclick;
+        row.removeAttribute('onclick');
+        row.addEventListener('click', row.testHandler);
+      }
     })()` })
     const before = (await call(A, 'snapshot')).result
     const shared = await call(A, 'click', { ref: refOf(before, /checkbox "Shared row label"/) })
     const after = (await call(A, 'snapshot')).result
     check(`label fallback refuses a shared ${kind} ancestor`, /covers/.test(shared.error ?? '') && !after.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(after.outline), shared)
   }
+  await pg('Runtime.evaluate', { expression: `document.querySelector('label[for="shared-checkbox"]').style.cssText = 'position:absolute;left:0;top:0;width:200px;height:22px'` })
+  const listenerRef = refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/)
+  const listenerPrimary = await call(A, 'click', { ref: listenerRef })
+  const listenerAfter = (await call(A, 'snapshot')).result
+  check('the primary label point also refuses a shared listener group', /covers/.test(listenerPrimary.error ?? '') && !listenerAfter.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(listenerAfter.outline), listenerPrimary)
   await pg('Runtime.evaluate', { expression: `(() => {
     const row = document.getElementById('shared-action');
     row.removeAttribute('onclick');
+    row.removeEventListener('click', row.testHandler);
     row.tabIndex = -1;
     document.getElementById('out').textContent = 'Reset';
   })()` })
   const structural = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/) })
   check('label fallback permits a shared non-tabbable structural group, not just dialogs', structural.result && /checkbox "Shared row label" \(checked\)/.test((await call(A, 'snapshot')).result.outline), structural)
+  const shadowLabel = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Shadow form option"/) })
+  check('label fallback crosses a closed shadow root to a shared structural focus host', shadowLabel.result && /checkbox "Shadow form option" \(checked\)/.test((await call(A, 'snapshot')).result.outline), shadowLabel)
 }
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)
