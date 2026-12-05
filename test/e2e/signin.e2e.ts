@@ -1,7 +1,7 @@
 // A sign-in handoff as it happens on a real site: the agent fills the username, hands the tab over,
 // the person types the password and signs in, clicks Continue on the card, and the agent carries on
 // without ever having seen the password.
-import { PAGE, api, call, cdp, check, clickElement, done, evaluate, message, pageTarget, pair, refOf, shot, showTab, trustedClick, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, clickElement, done, evaluate, message, pageTarget, pair, refOf, shot, showTab, trustedClick, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000f1'
 const PASSWORD = 'correct horse battery staple'
@@ -10,10 +10,12 @@ const { send: sw } = await wakeWorker()
 await pair()
 await until(async () => (await api('/status', null)).extension_connected)
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
+// Every page tool names its Amp tab.
+const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 const results: string[] = []
 const agent = async (tool: string, args: object = {}) => {
   const r = await call(A, tool, args)
@@ -47,5 +49,5 @@ snap = (await agent('snapshot')).result
 check('the agent carries on, signed in', /Signed in as lox/.test(snap?.outline ?? ''), snap?.outline)
 await agent('screenshot')
 check('no result the agent got contains the password', !results.some((r) => r.includes(PASSWORD) || r.includes(Buffer.from(PASSWORD).toString('base64'))))
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 done()

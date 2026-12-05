@@ -1,6 +1,6 @@
 // Forms are long, and sites often scroll smoothly. Acting on a field must work wherever the page is
 // scrolled or zoomed to, and browser_scroll must move the page before it returns.
-import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
@@ -10,10 +10,12 @@ const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 await page('Page.navigate', { url: `${PAGE}/long.html` })
 await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/long.html'}).then(t => t[0].id)`)
+// Every page tool names its Amp tab.
+const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/long.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 const value = (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).value`)
 const scrollY = () => evaluate(page, 'scrollY')
 

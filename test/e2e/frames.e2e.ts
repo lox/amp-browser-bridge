@@ -1,6 +1,6 @@
 // Pages embed forms, consent banners and widgets in iframes, from their own site or another (a
 // separate process). Snapshots must read inside them, and actions must land there and nowhere else.
-import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const CROSS = 'http://localhost:8765'
@@ -11,9 +11,11 @@ const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 await page('Page.navigate', { url: `${PAGE}/frames.html` })
 await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/frames.html'}).then(t => t[0].id)`)
+// Every page tool names its Amp tab.
+const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(`${PAGE}/frames.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 
 // The test reads each frame's state through the page's own CDP session: same-site frames by
 // contentDocument, the cross-site one through its own target.

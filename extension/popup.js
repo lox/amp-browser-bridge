@@ -1,57 +1,94 @@
 const $ = (id) => document.getElementById(id);
 
+/** The tab the popup was opened on: the popup shows that tab's lend and controls. */
+let activeTab = null;
+
+function button(text, onclick) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}
+
+function threadLink(thread) {
+  const a = document.createElement("a");
+  a.className = "thread muted";
+  a.textContent = `thread …${thread.slice(-6)}`;
+  a.title = thread;
+  a.href = `https://ampcode.com/threads/${thread}`;
+  a.target = "_blank";
+  return a;
+}
+
+/** The site an access setting names, without its scheme. */
+const siteName = (site) => (site || "").replace(/^https?:\/\//, "");
+
+/** A row for another Amp tab: its page, its site or who opened it, Continue while Amp waits there, and Show. */
+function tabRow(t, waiting) {
+  const li = document.createElement("li");
+  li.dataset.tab = t.tabId;
+  li.classList.toggle("wait", !!waiting);
+  const text = document.createElement("div");
+  text.className = "title";
+  text.textContent = waiting ? `Amp needs you: ${waiting.message}` : t.title || t.url;
+  text.title = t.url;
+  const sub = document.createElement("div");
+  sub.className = "site muted";
+  sub.textContent = t.opened ? "Opened by Amp" : siteName(t.site);
+  const info = document.createElement("div");
+  info.append(text, sub);
+  li.append(info);
+  if (waiting) li.append(button("Continue", () => ask({action: "continue", tabId: t.tabId})));
+  li.append(button("Show", () => ask({action: "showTab", tabId: t.tabId}).then(() => close())));
+  return li;
+}
+
 function render(s) {
   $("error").textContent = s.ok === false ? s.error : "";
   $("setup").classList.toggle("hidden", s.connected);
   $("reconnect").classList.toggle("hidden", s.connected);
-  $("controls").classList.toggle("hidden", !s.connected);
-  $("continue").classList.toggle("hidden", !s.waiting);
-  $("lend").classList.toggle("hidden", !!s.waiting && s.waitingTab === s.lend?.tabId);
-  $("stop").disabled = !s.lend;
-  $("permissions").classList.toggle("hidden", !s.lend);
-  if (s.lend) {
-    $("allowActions").checked = s.lend.allowActions;
-    $("anyOrigin").checked = s.lend.anyOrigin;
-    $("origin").textContent = s.lend.site;
+  // Stop lending and Close tab are local, so they show while disconnected too.
+  $("controls").classList.toggle("hidden", !s.connected && !(s.tabs ?? []).some((t) => t.tabId === activeTab));
+  // Local, so it works while disconnected too: turning off tabs Amp opened, and Show.
+  $("amp").classList.remove("hidden");
+  const handoffs = s.handoffs ?? [];
+  const tabs = s.tabs ?? [];
+  const waitingOn = (tabId) => handoffs.find((h) => h.tabId === tabId);
+  const here = tabs.find((t) => t.tabId === activeTab);
+  const hereWaiting = waitingOn(activeTab);
+
+  // This tab.
+  // Lending again keeps a tab Amp opened, or moves a lent tab's site to the page it is on now.
+  $("lend").textContent = !here ? "Lend this tab" : here.opened ? "Keep this tab" : "Lend on this site";
+  $("lend").classList.toggle("hidden", !!here && !here.opened && here.onSite);
+  $("lendHint").classList.toggle("hidden", !!here);
+  $("continue").classList.toggle("hidden", !hereWaiting);
+  $("stop").classList.toggle("hidden", !here);
+  $("here").classList.toggle("hidden", !here);
+  if (here) {
+    $("stop").textContent = here.opened ? "Close tab" : "Stop lending";
+    $("siteAccess").textContent = siteName(here.site);
+    $("siteAccess").title = `Only ${here.site}`;
+    for (const b of $("access").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.access === here.access));
+    $("lastUsed").replaceChildren(
+      ...(here.opened ? ["Amp opened this tab, so it closes after 10 idle minutes. "] : []),
+      ...(here.lastUsedBy ? ["Last used by ", threadLink(here.lastUsedBy)] : ["Not used yet."]),
+    );
   }
-  $("agent").classList.remove("hidden");
-  $("allowAgentTabs").checked = !!s.agentTabs?.enabled;
-  const tabs = s.agentTabs?.tabs ?? [];
-  $("closeAgentTabs").classList.toggle("hidden", tabs.length < 2);
-  $("agentTabs").replaceChildren(...tabs.map((t) => {
-    const li = document.createElement("li");
-    li.classList.toggle("wait", t.tab === s.waitingTab);
-    const text = document.createElement("div");
-    text.className = "title";
-    text.textContent = t.tab === s.waitingTab ? `Amp needs you: ${t.title || t.url}` : t.title || t.url;
-    text.title = t.url;
-    const thread = document.createElement("a");
-    thread.className = "thread muted";
-    thread.textContent = `thread …${t.thread.slice(-6)}`;
-    thread.href = `https://ampcode.com/threads/${t.thread}`;
-    thread.target = "_blank";
-    const info = document.createElement("div");
-    info.append(text, thread);
-    const show = document.createElement("button");
-    show.textContent = "Show";
-    show.onclick = () => ask({action: "showTab", tabId: t.tab}).then(() => close());
-    const closeTab = document.createElement("button");
-    closeTab.textContent = "Close";
-    closeTab.onclick = () => ask({action: "closeAgentTab", tabId: t.tab});
-    li.append(info, show, closeTab);
-    return li;
-  }));
-  $("lease").classList.toggle("hidden", !s.lease);
-  if (s.lease) {
-    $("leaseThread").textContent = s.lease.thread;
-    $("leaseThread").href = `https://ampcode.com/threads/${s.lease.thread}`;
-  }
+
+  // Every other Amp tab.
+  const others = tabs.filter((t) => t.tabId !== activeTab);
+  $("ampTabs").replaceChildren(...others.map((t) => tabRow(t, waitingOn(t.tabId))));
+  $("canOpen").checked = !!s.canOpen;
+
   const shortDisconnect = s.bridgeError?.startsWith("Another browser") ? "Connected in another browser." : "Cannot reach reflector.";
+  const elsewhere = handoffs.find((h) => h.tabId !== activeTab);
   const [state, status, detail] = !s.connected
     ? s.bridgeError ? ["fail", "Disconnected", shortDisconnect] : ["wait", "Connecting…", s.relay || ""]
-    : s.waiting && s.waitingTab !== s.lend?.tabId ? ["wait", "Amp is waiting for you in one of its tabs", s.waiting]
-    : s.waiting ? ["wait", "Amp is waiting for you", s.waiting]
-    : s.tab ? ["ok", s.lend.allowActions ? "Lent" : "Lent read-only", s.tab.title || s.tab.url]
+    : hereWaiting ? ["wait", "Amp is waiting for you", hereWaiting.message]
+    : elsewhere ? ["wait", "Amp is waiting for you in another tab", elsewhere.message]
+    : here ? ["ok", here.access === "read" ? "Lent read only" : here.opened ? "Opened by Amp" : "Lent", here.title || here.url]
+    : others.length ? ["", "Connected", `This tab isn't lent; ${others.length === 1 ? "1 other tab is in Amp" : `${others.length} other tabs are in Amp`}.`]
     : ["", "Connected", "No tab lent."];
   $("head").className = state;
   $("status").textContent = status;
@@ -76,16 +113,13 @@ $("openSetup").onclick = $("setupLink").onclick = (event) => {
   event.preventDefault();
   openSetup();
 };
-$("lend").onclick = async () => {
-  const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-  ask({action: "lend", tabId: tab.id});
-};
+$("lend").onclick = () => ask({action: "lend", tabId: activeTab, keep: $("lend").textContent === "Keep this tab"});
+$("stop").onclick = () => ask({action: "stop", tabId: activeTab});
+$("continue").onclick = () => ask({action: "continue", tabId: activeTab});
+for (const b of $("access").querySelectorAll("button")) b.onclick = () => ask({action: "access", tabId: activeTab, access: b.dataset.access});
 $("reconnect").onclick = () => ask({action: "reconnect"}).then(() => setTimeout(() => ask({action: "state"}), 800));
-$("stop").onclick = () => ask({action: "stop"});
-$("continue").onclick = () => ask({action: "continue"});
-$("allowAgentTabs").onchange = () => ask({action: "agentTabs", enabled: $("allowAgentTabs").checked});
-$("closeAgentTabs").onclick = () => ask({action: "closeAgentTabs"});
-$("release").onclick = () => ask({action: "release"});
-$("allowActions").onchange = $("anyOrigin").onchange = () =>
-  ask({action: "permissions", allowActions: $("allowActions").checked, anyOrigin: $("anyOrigin").checked});
-ask({action: "state"});
+$("canOpen").onchange = () => ask({action: "openTabs", enabled: $("canOpen").checked});
+chrome.tabs.query({active: true, currentWindow: true}).then(([tab]) => {
+  activeTab = tab?.id ?? null;
+  ask({action: "state"});
+});

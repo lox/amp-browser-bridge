@@ -57,10 +57,13 @@ function render(s) {
 
   const TODO_LEND = `Open the page you want help with, click the Amp Browser Bridge icon in Chrome's toolbar
     (pin it from the puzzle-piece menu), and choose <b>Lend this tab</b>. Then ask Amp about it.`;
-  if (s.waiting) step("lent", "wait", html`Amp is waiting for you on the lent tab: ${s.waiting}`);
-  else if (s.tab) {
-    step("lent", "ok", html`Lent ${s.tab.allow_actions ? "with clicks and typing allowed" : "read-only"}: ${s.tab.title || s.tab.url}`);
-  } else step("lent", "", TODO_LEND);
+  const [waiting] = s.handoffs;
+  const lent = s.tabs.filter((t) => !t.opened);
+  const [one] = lent;
+  if (waiting) step("lent", "wait", html`Amp is waiting for you in one of its tabs: ${waiting.message}`);
+  else if (lent.length > 1) step("lent", "ok", html`${lent.length} tabs lent: ${lent.map((t) => t.title || t.url).join(", ")}`);
+  else if (one) step("lent", "ok", html`Lent ${one.access === "read" ? "read only" : "with clicks and typing allowed"}: ${one.title || one.url}`);
+  else step("lent", "", TODO_LEND);
 }
 
 const ask = (message) => chrome.runtime.sendMessage(message).then(render);

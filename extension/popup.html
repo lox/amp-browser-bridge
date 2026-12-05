@@ -13,13 +13,21 @@
   #error:empty { display: none; }
   #error { padding: 0 14px 10px; margin: 0; font-size: 12.5px; }
   .small { font-size: 12px; margin-top: 2px; }
-  #agentTabs { list-style: none; padding: 0; margin: 8px 0 0; }
-  #agentTabs:empty { display: none; }
-  #agentTabs li { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
-  #agentTabs li.wait .title { color: var(--wait); font-weight: 600; }
-  #agentTabs .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #agentTabs .thread { font-size: 11.5px; }
-  #agentTabs button { padding: 2px 8px; font-size: 12.5px; }
+  .tabs { list-style: none; padding: 0; margin: 8px 0 0; }
+  .tabs:empty { display: none; }
+  .tabs li { display: grid; grid-template-columns: 1fr; grid-auto-flow: column; gap: 6px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
+  .tabs li.wait .title { color: var(--wait); font-weight: 600; white-space: normal; }
+  .tabs li > div { min-width: 0; }
+  .tabs .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs .thread { font-size: 11.5px; white-space: nowrap; }
+  .tabs button { padding: 2px 8px; font-size: 12.5px; }
+  .label { margin: 0 0 6px; }
+  .access { display: flex; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .access button { flex: 1 1 auto; min-width: 0; border: 0; border-radius: 0; padding: 4px 6px; font-size: 12.5px; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .access button + button { border-left: 1px solid var(--line); }
+  .access button[aria-pressed="true"] { background: #1d4ed8; color: #fff; }
+  .tabs .site { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #amp label { margin-top: 8px; }
   footer { padding: 8px 14px; font-size: 12.5px; border-top: 1px solid var(--line); }
 </style>
 <header id="head"><span class="dot"></span><div><div id="status">Loading…</div><div id="detail" class="muted"></div></div></header>
@@ -27,25 +35,27 @@
   <div class="row"><button id="openSetup" class="primary">Finish setup</button><button id="reconnect" class="hidden">Reconnect</button></div>
 </section>
 <section id="controls" class="hidden">
+  <div class="muted small label">This tab</div>
   <div class="row">
     <button id="lend" class="primary">Lend this tab</button>
-    <button id="stop">Stop lending</button>
     <button id="continue" class="primary hidden">Continue</button>
+    <button id="stop" class="hidden">Stop lending</button>
   </div>
-  <div id="permissions" class="hidden">
-    <label><input id="allowActions" type="checkbox"> Allow clicks, typing and navigation</label>
-    <label><input id="anyOrigin" type="checkbox"> <span>Allow other sites than <span id="origin"></span></span></label>
+  <div id="lendHint" class="muted small">Adds it to the green Amp group. Dragging it into the group does the same.</div>
+  <div id="here" class="hidden">
+    <div id="access" class="access" role="group" aria-label="What Amp may do">
+      <button data-access="read">Read only</button>
+      <button data-access="site" id="siteAccess"></button>
+      <button data-access="any">Any site</button>
+    </div>
+    <div id="lastUsed" class="muted small"></div>
   </div>
 </section>
-<section id="agent" class="hidden">
-  <label><input id="allowAgentTabs" type="checkbox"> Let Amp open its own tabs</label>
-  <div class="muted small">In the background, in a collapsed Amp group. They close after 10 idle minutes, or when you turn this off.</div>
-  <ul id="agentTabs"></ul>
-  <div class="row"><button id="closeAgentTabs" class="hidden">Close all</button></div>
-</section>
-<section id="lease" class="hidden">
-  <div class="muted">Used by <a id="leaseThread" target="_blank"></a></div>
-  <div class="row"><button id="release">Release to other threads</button></div>
+<section id="amp" class="hidden">
+  <div class="muted small">Amp tabs. Any thread can use any of them.</div>
+  <ul id="ampTabs" class="tabs"></ul>
+  <label><input id="canOpen" type="checkbox"> Let Amp open tabs</label>
+  <div class="muted small">In the background, in the Amp group. They close after 10 idle minutes.</div>
 </section>
 <p id="error" class="error"></p>
 <footer><a href="#" id="setupLink">Setup and status</a></footer>

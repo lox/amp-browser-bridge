@@ -1,7 +1,7 @@
 // A lend from start to finish, driven over the bridge's HTTP API as two threads: pairing, read-only,
 // the site limit and re-lending,
-// the lease, a worker restart, click and type, overlays, the site limit, stale refs and a handoff.
-import { PAGE, api, call, cdp, check, done, evaluate, pageTarget, message, pair, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
+// a worker restart, click and type, overlays, the site limit, stale refs and a handoff.
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, message, pair, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
 let { send: sw } = await wakeWorker()
@@ -9,12 +9,21 @@ await pair()
 check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
 
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
+// Every page tool names its Amp tab.
+const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId: tabId })
-const st = await api('/status', null)
-check('a new lend allows actions, limited to its site', st.tab?.url === `${PAGE}/` && st.tab.allow_actions === true && st.tab.any_origin === false && st.tab.site === PAGE, st)
-await message({ action: 'permissions', allowActions: false, anyOrigin: false })
+const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
+const st = await lent()
+check('a new lend allows actions, limited to its site', st?.url === `${PAGE}/` && st.access === 'site' && st.site === PAGE && st.opened_by_amp === false, st)
+// Plugins from before shared Amp tabs leave out tab and read status.tab; with one tab lent, both still work.
+check('an older plugin: a call naming no tab uses the one lent tab', (await callTool(A, 'snapshot')).result?.url === `${PAGE}/`)
+{
+  const old = (await api('/status', null)).tab
+  check('an older plugin: status.tab describes the one lent tab', old?.url === `${PAGE}/` && old.allow_actions === true && old.any_origin === false, old)
+}
+await message({ action: 'access', tabId, access: 'read' })
 
 let snap = (await call(A, 'snapshot')).result
 const button = refOf(snap, /button "Press me"/), box = refOf(snap, /textbox "Search"/)
@@ -24,10 +33,10 @@ check('snapshot hides field contents', !snap.outline.includes('"old"'), snap.out
   const d = (await call(A, 'describe', { ref: button })).result
   check('describe returns role and name', d?.ref === button && d.role === 'button' && d.name === 'Press me' && d.url === `${PAGE}/`, d)
 }
-check('read-only refuses click', /read-only/.test((await call(A, 'click', { ref: button })).error ?? ''))
-check('lease blocks second thread', /in use by thread T-0{8}-0{4}-0{4}-0{4}-0{11}a/.test((await call(B, 'snapshot')).error ?? ''))
+check('read only refuses click', /read only/.test((await call(A, 'click', { ref: button })).error ?? ''))
+check('another thread shares the lent tab', !!(await call(B, 'snapshot')).result?.outline)
 
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 // Refs and the lend must survive a service worker restart, in session storage.
 await evaluate(sw, 'self.__marker = 1')
 ;({ send: sw } = await restartWorker())
@@ -104,22 +113,22 @@ check('stale ref refused after navigation', /changed|Unknown ref/.test((await ca
 check('an IP address is limited to its exact origin', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'http://127.0.0.1:8766/' })).error ?? ''))
 // A site is a registrable domain (by Chrome's public suffix list): *.localhost resolves to this machine.
 {
-  await message({ action: 'permissions', allowActions: true, anyOrigin: true })
+  await message({ action: 'access', tabId, access: 'any' })
   await call(A, 'navigate', { url: 'http://www.bridge.localhost:8765/' })
   await message({ action: 'lend', tabId })
-  const re = (await api('/status', null)).tab
-  check('re-lending the same tab moves the site and keeps the permissions', re?.site === 'http://bridge.localhost' && re.allow_actions === true && re.any_origin === true, re)
-  await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+  const re = await lent()
+  check('re-lending the same tab moves the site and keeps its access', re?.site === 'http://bridge.localhost' && re.access === 'any', re)
+  await message({ action: 'access', tabId, access: 'site' })
   check('a subdomain is on the lent site', (await call(A, 'navigate', { url: 'http://app.bridge.localhost:8765/other.html' })).result?.url === 'http://app.bridge.localhost:8765/other.html')
   check('the subdomain can be read', !!(await call(A, 'snapshot')).result)
   check('the bare domain is on the lent site', (await call(A, 'navigate', { url: 'http://bridge.localhost:8765/' })).result?.url === 'http://bridge.localhost:8765/')
   check('another domain is not', /limited to http:\/\/bridge.localhost/.test((await call(A, 'navigate', { url: 'http://notbridge.localhost:8765/' })).error ?? ''))
   check('nor is the same domain over another scheme', /limited to/.test((await call(A, 'navigate', { url: 'https://www.bridge.localhost:8765/' })).error ?? ''))
-  await message({ action: 'permissions', allowActions: true, anyOrigin: true })
+  await message({ action: 'access', tabId, access: 'any' })
 }
 await call(A, 'navigate', { url: `${PAGE}/` })
 await message({ action: 'lend', tabId })
-check('re-lending on an IP address limits it to that origin', (await api('/status', null)).tab?.site === PAGE)
+check('re-lending on an IP address limits it to that origin', (await lent())?.site === PAGE)
 await Bun.sleep(500)
 
 // Handoff: the card appears, and only a trusted click on Continue finishes it.
@@ -142,7 +151,7 @@ await trustedClick(page, r.left + 30, r.bottom - 26)
 const finished = await api(`/handoff/${id}?wait=3000`, A)
 check('trusted click on Continue finishes the handoff', finished.result?.continued === true, finished)
 check('badge back to ON', await badgeIs('ON'))
-await message({ action: 'stop' })
-check('stop lending clears the tab', (await api('/status', null)).tab === null)
+await message({ action: 'stop', tabId })
+check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
 done()

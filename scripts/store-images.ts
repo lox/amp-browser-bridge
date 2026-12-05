@@ -115,15 +115,16 @@ async function visit(path: string) {
 await visit('/issues')
 const tabId = await setup.evaluate(`chrome.tabs.query({url: "${DEMO}/*"}).then(([t]) => t.id)`)
 await ask({ action: 'lend', tabId })
-await ask({ action: 'permissions', allowActions: true, anyOrigin: false })
-// A thread reads the page, so the popup shows which thread holds the tab.
-const read = await call('snapshot')
+// A thread reads the page, so the popup shows which thread used the tab last.
+const read = await call('snapshot', { tab: tabId })
 if (!read.result?.outline?.includes('Checkout fails')) throw new Error(`unexpected snapshot: ${JSON.stringify(read).slice(0, 300)}`)
-await until('the lease to reach the extension', async () => (await state()).lease)
+await until('the thread to reach the extension', async () => (await state()).tabs[0]?.lastUsedBy)
 
 const { targetId: popupID } = await send('Target.createTarget', { url: `chrome-extension://${UNPACKED_ID}/popup.html` })
 const popup = await page(popupID, 320, 600, 2)
 async function popupShot(expect: string) {
+  // The popup shows the active tab, as when its icon is clicked there; here it is a tab itself.
+  await send('Target.activateTarget', { targetId: demoID })
   await popup.s('Page.reload')
   await until(`the popup to say ${expect}`, async () => (await popup.evaluate('document.getElementById("status").textContent')) === expect)
   await Bun.sleep(200)
@@ -140,7 +141,7 @@ frames.push(['screenshot-1-lend.png', frame({
 
 // A handoff: the thread needs a person to sign in.
 await visit('/login')
-const handoff = await call('handoff', { message: 'Sign in to Acme with your password and 2FA code, then click Continue.' })
+const handoff = await call('handoff', { tab: tabId, message: 'Sign in to Acme with your password and 2FA code, then click Continue.' })
 if (!handoff.result?.handoff_id) throw new Error(`handoff failed: ${JSON.stringify(handoff)}`)
 await until('the handoff card', () => demo.evaluate('!!document.getElementById("__amp_handoff")'))
 await Bun.sleep(300)

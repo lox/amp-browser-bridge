@@ -1,7 +1,7 @@
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
-    <img src="docs/banner-light.png" alt="Amp Browser Bridge: lend one Chrome tab to your Amp threads. The lent tab, in Chrome's green Amp tab group, shows the extension's WAIT badge and a card asking you to sign in, then click Continue.">
+    <img src="docs/banner-light.png" alt="Amp Browser Bridge: lend Chrome tabs to your Amp threads. The lent tab, in Chrome's green Amp tab group, shows the extension's WAIT badge and a card asking you to sign in, then click Continue.">
   </picture>
 </p>
 
@@ -13,11 +13,11 @@ Heavily inspired by [OpenCode Browse](https://opencode.ai/product/browse).
 
 ## Why it's safe
 
-- Amp can only see the tab you lend (or background tabs it opens, if you turn that on). It can't read your other tabs, cookies, or history.
-- Lent tabs are locked to their current site (its subdomains included) until you allow other sites in the popup. Amp asks before each click, keystroke, or navigation, and you can make a tab read-only.
+- Amp can only see the tabs you lend (or background tabs it opens, if you turn that on). It can't read your other tabs, cookies, or history.
+- Lent tabs are locked to their current site (its subdomains included) until you choose **Any site** in the popup. Amp asks before each click, keystroke, or navigation, and you can make a tab **Read only**.
 - During a handoff, Amp can't see or touch the tab until you click **Continue**.
 - Traffic between Amp and Chrome is **end-to-end encrypted with forward secrecy**. The stateless reflector (`relay/`) sees only ciphertext and a pseudonymous routing hash — never URLs, snapshots, screenshots, passwords, or your Amp user ID.
-- Click **Stop lending** or close the tab at any time to disconnect it.
+- Click **Stop lending**, drag the tab out of the green **Amp** group, or close it at any time to disconnect it.
 
 Approval prompts happen in the plugin, so code running on an executor that holds `BROWSER_BRIDGE_KEY` can call Chrome directly within the extension's tab and permission boundaries. See [Security](#security) for details.
 
@@ -43,23 +43,30 @@ You'll need Chrome 116+ on any desktop OS.
 
 ## Usage
 
-Open a page, click the extension icon, and click **Lend this tab**. The tab joins a green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps your checkboxes.
+Open a page, click the extension icon, and click **Lend this tab**. The tab joins the window's green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps its access setting.
 
-Popup controls:
+The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the tabs Amp opened if you let it. Dragging a tab into the group lends it, and dragging it out stops lending it. You can lend several tabs; lending another keeps the others lent.
 
-- **Allow clicks, typing and navigation** - on by default: Amp asks before each action, with an option to allow that site for the thread. Untick it to make the tab read-only.
-- **Allow other sites** - lets Amp navigate to other sites. If this is off and you navigate away yourself, Amp is blocked until you go back.
-- **Release to other threads** - frees the tab from the current thread (one thread holds it at a time, with a 10-minute idle timeout) without ending the lend. **Stop lending** disconnects the tab.
+Amp tabs are shared: any thread can use any of them, and each thread keeps its own element refs, so one thread's snapshot never renumbers another's. Every page tool names its tab by id, from `browser_status` (which lists every Amp tab with its title, URL, access and the thread that used it last), so tell a thread which tab you mean. Two threads working in one tab can still get in each other's way, by navigating it for example, so give parallel threads a tab each.
+
+The popup has two parts. **This tab**, for the tab you opened it on:
+
+- **Lend this tab**, or once it's an Amp tab, **Stop lending** (or **Close tab** for a tab Amp opened), and **Continue** while Amp waits for you there. **Keep this tab** turns a tab Amp opened into a lent tab, and **Lend on this site** appears when you have taken a site-limited tab to another site.
+- What Amp may do there: **Read only**, only this site (the default for a tab you lend), or **Any site** (the default for a tab Amp opens). Amp still asks before each action, with an option to allow that site for the thread.
+- Which thread used the tab last.
+
+Below it, the other Amp tabs, with **Show** and, while Amp waits on one, **Continue**, and the **Let Amp open tabs** switch. While Amp waits for you in any tab, the toolbar icon shows **WAIT** on every tab.
 
 If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, as Synology DSM and many custom forms do, Amp clicks its label instead, unless a link or button there would take the click.
 
 ### Background tabs
 
-Turn on **Let Amp open its own tabs** in the popup to let threads open background tabs without you lending one. Amp asks before opening a site, then puts the tab in a collapsed **Amp** group; the popup lists open tabs with **Show** and **Close**.
+Turn on **Let Amp open tabs** in the popup to let threads open background tabs without you lending one. Amp asks before opening a site, then puts the tab in the window's **Amp** group, collapsed if it starts the group.
 
-- Only the thread that opened a tab can use it. Actions work on any site (still with approval prompts), and idle tabs close after 10 minutes.
+- Like every Amp tab, any thread can use it. It starts on **Any site** (still with approval prompts), and you can limit it in the popup.
+- It closes after 10 idle minutes, when you click **Close tab**, or when you turn **Let Amp open tabs** off. Lending it keeps it open as a lent tab.
 - Chrome freezes hidden background tabs, so each command wakes the tab first so the page still reacts.
-- Dragging a tab out of the group, lending it, editing the group, or cancelling Chrome's debugger bar turns it into a normal tab.
+- Dragging it out of the group, editing the group, or cancelling Chrome's debugger bar turns it into a normal tab.
 
 **Known issue:** Chrome silently drops clicks and `submit` Enter keys on background tabs that have never been visible, even though the tool reports success. Click the tab (or **Show** in the popup) once to work around it.
 
@@ -71,6 +78,7 @@ When navigating or taking a snapshot, the extension checks for bot challenges (C
 
 Check **Setup and status** in the popup first. Each failing check explains how to fix it.
 
+- **A thread is using the wrong tab:** tell it which one you meant; `browser_status` lists the Amp tabs with their ids and titles.
 - **`browser_status` says Chrome isn't connected:** open Chrome (the extension reconnects on its own within seconds) and check that **Connected to reflector** is green on **Setup and status**.
 - **Chrome rejected the request / rotated key:** if you clicked **Rotate key** in Chrome (or reinstalled the extension), click **Copy setup key** and update your `BROWSER_BRIDGE_KEY` secret (plus `amp orb restart-processes` in already-running orbs).
 - **Upgraded from 0.3.x:** 0.4.0 replaced the local bridge with the reflector. Update the `browser-bridge` plugin in your personal plugins, then click **Copy setup key** and save it as `BROWSER_BRIDGE_KEY`; `BROWSER_BRIDGE_URL` and `BROWSER_BRIDGE_TOKEN` are no longer used and can be deleted.
@@ -81,8 +89,8 @@ Check **Setup and status** in the popup first. Each failing check explains how t
 
 | Tool | Description |
 | --- | --- |
-| `browser_status` | Connection status, lent tab, active thread, background tabs, and handoff state |
-| `browser_open_tab`, `browser_close_tab` | Open or close a background tab for the current thread |
+| `browser_status` | Connection status, every Amp tab (lent or opened by Amp) with its access and the thread that used it last, whether Amp may open tabs, and handoff state |
+| `browser_open_tab`, `browser_close_tab` | Open a background Amp tab, or close one Amp opened |
 | `browser_snapshot` | Accessibility tree with element refs (`e12`), including elements a page makes clickable without a role (`clickable "Network"`), such as divs with a click handler or a pointer cursor, rows and header cells of grids that listen for their clicks, and elements in the Tab order. Same-site and cross-site iframes are read too, nested under their `Iframe` with its address (ad frames are left out) |
 | `browser_screenshot` | Viewport screenshot (JPEG) and CSS viewport dimensions (`width × height`) |
 | `browser_wait_for` | Wait up to 20s for text, a URL, or an element by role and name |
@@ -93,11 +101,11 @@ Check **Setup and status** in the popup first. Each failing check explains how t
 | `browser_select` | Select a `<select>` option by value or label |
 | `browser_handoff` | Hand the tab back to you and wait up to 30m for **Continue** (re-attaches if an earlier call disconnected) |
 
-Page tools take an optional `tab` ID from `browser_open_tab`, defaulting to the lent tab. Tools that change the page ask for approval first.
+Every page tool takes a required `tab` ID, from `browser_status` or `browser_open_tab`. Tools that change the page ask for approval first; **Allow on *site* for this thread** covers that thread on that site in every Amp tab.
 
 `browser_status` is in every thread's tool list from the start, so telling a thread "I lent you a tab" or "use my browser" is enough; the other tools load through Amp's tool search when needed. Set `AMP_BROWSER_BRIDGE_ROLE=off` to disable the plugin on a machine.
 
-Chrome blocks extensions on Chrome Web Store pages, so tools refuse them and navigating a lent tab there ends the lend.
+Chrome blocks extensions on Chrome Web Store pages, so tools refuse them and navigating an Amp tab there ends it.
 
 ## Security
 
@@ -105,7 +113,7 @@ Treat page content as untrusted: because Amp reads pages in your signed-in brows
 
 - **Blind reflector & forward secrecy:** Chrome generates a 256-bit root secret `K` (`abb1_<secret>`) and derives three independent subkeys via `HKDF-SHA256`: `gate` (routing capability), `auth` (banner authentication), and `psk`. On every WebSocket connection Chrome generates a fresh non-extractable P-256 ECDH keypair in RAM and signs its public key (`banner`) with `auth`. Each client request generates its own single-use P-256 ECDH keypair, mixes `ECDH + psk` via HKDF to derive directional `AES-256-GCM` keys (`c2b` and `b2c`), and binds ciphertexts to the connection and request IDs in AAD, with a 5-minute clock window and single-use replay tracking.
 - **What the reflector sees:** Only `SHA-256(gate)` in RAM, opaque ciphertexts, endpoint IP addresses, and packet sizes/timing. Compromising the reflector cannot read or forge browser commands or responses, and leaking `K` later cannot decrypt previously recorded sessions.
-- **Extension enforcement:** The extension enforces tab scope, read-only mode, single-site lock, thread leases, and handoffs. Approval prompts live in `plugin/index.ts`, so processes on an orb or runner that hold `BROWSER_BRIDGE_KEY` can bypass prompts: untick **Allow clicks, typing and navigation** unless you trust the executor, and leave **Let Amp open its own tabs** off unless you want threads able to open and drive any site.
+- **Extension enforcement:** The extension enforces tab scope (only tabs in the **Amp** group), and per tab its access setting (read only, one site, or any site) and handoff. Any thread holding the key can use any Amp tab. Approval prompts live in `plugin/index.ts`, so processes on an orb or runner that hold `BROWSER_BRIDGE_KEY` can bypass prompts: set a tab to **Read only** unless you trust the executor, and leave **Let Amp open tabs** off unless you want threads able to open and drive any site.
 - **Field & action safety:** Snapshots omit form values, screenshots capture visible pixels, and `browser_fill` hides password/OTP values in prompts and output (though the agent chose the value). Element refs (`e12`) reset on navigation and check role and name; if focus moves while typing or a connection drops mid-action, the tool returns `unknown` without retrying. Pages can't click **Continue** on their own handoff card, though they can cover it (use **Continue** in the popup instead). Single-site lock only restricts navigation, not requests made by the page itself.
 
 ## Self-hosting the reflector (`relay/`)

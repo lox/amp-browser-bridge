@@ -55,7 +55,7 @@ await shot('3-all-green')
 // Reload on chrome://extensions: the lend ends, the key and custom reflector stay, and it reconnects with a new ephemeral session.
 await reloadExtension()
 check('after Reload Amp sees the extension again without re-entering a key', await until(async () => (await api('/status', null)).extension_connected === true))
-check('after Reload nothing is lent', (await api('/status', null)).tab === null)
+check('after Reload nothing is lent', (await api('/status', null)).tabs.length === 0)
 setup = cdp((await openTarget(SETUP)).webSocketDebuggerUrl)
 await showTab(SETUP)
 check('the setup page shows connected with Amp and nothing lent', await until(async () => { const s = await steps(setup); return s.relay === 'ok' && s.amp === 'ok' && s.lent === '' }), await steps(setup))

@@ -1,6 +1,6 @@
 // Many apps draw controls as plain divs with a click handler or a pointer cursor and no role. A
 // snapshot must give those a ref, named by their text, without turning every container into one.
-import { PAGE, api, call, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
@@ -10,9 +10,11 @@ const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 await page('Page.navigate', { url: `${PAGE}/apps.html` })
 await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/apps.html'}).then(t => t[0].id)`)
+// Every page tool names its Amp tab.
+const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(`${PAGE}/apps.html`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 const out = () => evaluate(page, `document.getElementById('out').textContent`)
 
 const snap = (await call(A, 'snapshot')).result

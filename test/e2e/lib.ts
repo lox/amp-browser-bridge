@@ -170,6 +170,8 @@ export async function openPopup(url: string) {
     text: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).textContent`),
     visible: (id: string) => evaluate(page, `!!document.getElementById(${JSON.stringify(id)}).offsetParent`),
     checked: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).checked`),
+    // A click on an element found by a CSS selector, such as a button in one row of a list.
+    clickQuery: (selector: string) => clickElement(page, `document.querySelector(${JSON.stringify(selector)})`),
     close: () => evaluate(page, 'window.close()').catch(() => {}),
   }
 }

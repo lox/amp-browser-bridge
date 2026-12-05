@@ -23,7 +23,7 @@ const initialKey = await readSetupKey()
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/`)
 await message({ action: 'lend', tabId })
-await message({ action: 'permissions', allowActions: true, anyOrigin: false })
+await message({ action: 'access', tabId, access: 'site' })
 
 // Strip `amp` from PATH to match a locked-down runner service like wandi-gateway.
 const noAmpPath = (process.env.PATH ?? '')
@@ -52,7 +52,8 @@ const makeCtx = (thread: string, allowForThread = false) => ({
 })
 const run = async (name: string, input: any, c: any) => {
   try {
-    return { ok: await tools.get(name).execute(input, c) }
+    // Every page tool names its Amp tab.
+    return { ok: await tools.get(name).execute(name === 'browser_status' ? input : { tab: tabId, ...input }, c) }
   } catch (e: any) {
     return { err: e.message as string }
   }
@@ -79,12 +80,12 @@ check('BROWSER_BRIDGE_KEY works on a runner without amp on PATH', JSON.parse(fir
   `
   const child = Bun.spawn([process.execPath, '-e', script], { env: { ...process.env }, stdout: 'pipe', stderr: 'inherit' })
   const out = JSON.parse((await new Response(child.stdout).text()).trim())
-  check('second runner process connects concurrently without binding a port', out.extension_connected === true && out.tab?.url === `${PAGE}/`, out)
+  check('second runner process connects concurrently without binding a port', out.extension_connected === true && out.tabs?.[0]?.url === `${PAGE}/`, out)
 }
 
 // Handoff survives an MV3 service worker restart (which rotates Chrome's ephemeral ECDH key -> HTTP 409 refresh on polls).
 const snap = (await run('browser_snapshot', {}, makeCtx(A))).ok as string
-check('Runner A takes the tab lease and reads the page', snap?.includes('Bridge test page'), snap)
+check('Runner A reads the page', snap?.includes('Bridge test page'), snap)
 const btnRef = snap.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
 await run('browser_click', { ref: btnRef }, makeCtx(A, true))
 check('site allowance recorded for initial browser key', approvals === 1)
@@ -92,7 +93,7 @@ await run('browser_click', { ref: btnRef }, makeCtx(A, true))
 check('repeat click under same browser key skips prompt', approvals === 1)
 
 const blocked = await run('browser_snapshot', {}, makeCtx(B))
-check('Runner B is blocked by Chrome’s tab lease', /in use by thread/.test(blocked.err ?? ''), blocked)
+check('Runner B shares the lent tab', !!blocked.ok, blocked)
 
 const handoffPromise = run('browser_handoff', { message: 'Approve after worker restart' }, makeCtx(A))
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
@@ -143,5 +144,5 @@ await run('browser_click', { ref: btnRef2 }, makeCtx(A))
 check('changing BROWSER_BRIDGE_KEY asks for human approval again', approvals === 2, approvals)
 
 process.env.PATH = savedPath
-await message({ action: 'stop' })
+await message({ action: 'stop', tabId })
 done()
