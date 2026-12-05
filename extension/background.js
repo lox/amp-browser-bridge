@@ -2223,9 +2223,10 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
       }
     } else if (!previous) {
       // Chrome deletes a group when its last tab leaves, so remember enough to recreate it. A tab
-      // dragged into the Amp group has no earlier group to go back to.
+      // dragged into the Amp group has no earlier group to go back to, and neither has one left in a
+      // green Amp group after an earlier lend ended: going back there would look lent with nothing lent.
       const before = tab.groupId >= 0 ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
-      if (before && !(await isAmpGroup(before.id))) previousGroup = {id: before.id, title: before.title, color: before.color, windowId: before.windowId};
+      if (before && !looksAmp(before)) previousGroup = {id: before.id, title: before.title, color: before.color, windowId: before.windowId};
       // Grouping fails only where Chromium has no tab groups; the lend still works there.
       groupId = await joinAmpGroup(tab, false).catch(() => null);
     }
@@ -2328,7 +2329,8 @@ async function ungroupTab(rec) {
   if (!tab || tab.groupId !== rec.groupId) return;
   const before = rec.previousGroup;
   try {
-    if (!before) return await chrome.tabs.ungroup(rec.tabId);
+    // Lends from before 0.5.2 could record an Amp group as the one to go back to.
+    if (!before || looksAmp(before)) return await chrome.tabs.ungroup(rec.tabId);
     const existing = await chrome.tabGroups.get(before.id).catch(() => null);
     if (existing && existing.windowId === tab.windowId) return void await chrome.tabs.group({tabIds: [rec.tabId], groupId: existing.id});
     const groupId = await chrome.tabs.group({tabIds: [rec.tabId]});
