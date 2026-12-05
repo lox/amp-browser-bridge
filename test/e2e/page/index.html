@@ -15,9 +15,11 @@ sr.innerHTML = `<a href="#nested" style="position:absolute;left:0;right:0;bottom
 </script>
 <div id="overlay" style="position:fixed;inset:0;z-index:1;background:transparent;display:none" onclick="document.getElementById('out').textContent='Overlay got it'"></div>
 <label><input type="checkbox" id="cb" style="position:absolute;clip:rect(0 0 0 0);width:1px;height:1px;margin:0"><span style="display:inline-block;padding:4px">Agree</span></label>
-<!-- Synology DSM's checkbox: the input is 1px and see-through, and a sibling sprite drawn on top of it shows the state.
-     Like DSM, a click on the sprite or on the input (as a label click forwards) toggles that state. -->
-<div class="x-form-check-wrap" style="position:relative;height:22px"><input type="checkbox" id="dsm" onclick="document.getElementById('dsm-icon').classList.toggle('on')" style="width:1px;height:1px;margin:5px 0 0 5px;opacity:0"><div id="dsm-icon" style="position:absolute;left:0;top:0;width:22px;height:22px;background:#ccc" onclick="this.classList.toggle('on')"></div><label for="dsm" style="padding-left:26px">Enable Recycle Bin</label></div>
+<!-- Synology DSM's checkbox inside a focusable dialog (tabindex="-1"): the input is 1px and see-through,
+     and a sibling sprite drawn on top of it shows the state without getting a duplicate clickable ref. -->
+<div role="dialog" aria-label="Edit folder" tabindex="-1">
+<div class="x-form-check-wrap" style="position:relative;height:22px"><input type="checkbox" id="dsm" onclick="document.getElementById('dsm-icon').classList.toggle('on')" style="width:1px;height:1px;margin:5px 0 0 5px;opacity:0"><div id="dsm-icon" class="syno-ux-checkbox-icon" style="position:absolute;left:0;top:0;width:22px;height:22px;background:#ccc" onclick="this.classList.toggle('on')"></div><label for="dsm" style="padding-left:26px">Enable Recycle Bin</label></div>
+</div>
 <div style="position:relative;height:22px"><input type="checkbox" id="plain" style="width:1px;height:1px;margin:5px 0 0 5px;opacity:0"><div style="position:absolute;left:0;top:0;width:22px;height:22px;background:#ccc" onclick="document.getElementById('out').textContent='Sibling got it'"></div><label for="plain" style="padding-left:26px">Accept terms</label></div>
 <div style="position:relative;height:22px"><input type="checkbox" id="tos" style="width:1px;height:1px;margin:5px 0 0 5px;opacity:0"><div style="position:absolute;left:0;top:0;width:22px;height:22px;background:#ccc"></div><label for="tos" style="padding-left:26px"><a href="#tos" onclick="document.getElementById('out').textContent='Link got it'">Read the terms</a></label></div>
 <label style="position:relative"><input type="checkbox" id="aria-tos" style="position:absolute;left:20px;top:4px;width:1px;height:1px;margin:0;opacity:0"><span role="link" onclick="event.preventDefault();document.getElementById('out').textContent='ARIA link got it'">ARIA terms</span></label>

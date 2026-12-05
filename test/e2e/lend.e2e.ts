@@ -83,7 +83,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const dsm = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Enable Recycle Bin"/) })
   const s6 = (await call(A, 'snapshot')).result
   const shown = (await pg('Runtime.evaluate', { expression: 'document.getElementById("dsm-icon").classList.contains("on")', returnByValue: true })).result.value
-  check('checkbox drawn over by its own picture (Synology DSM) is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
+  check('checkbox drawn over by its own picture (Synology DSM) inside a tabindex="-1" dialog is clicked through its label without a duplicate sprite ref', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline) && !/syno-ux-checkbox-icon/.test(s6.outline), { dsm, shown, o: s6.outline })
   const sibling = await call(A, 'click', { ref: refOf(s6, /checkbox "Accept terms"/) })
   const s7 = (await call(A, 'snapshot')).result
   check('a clickable sibling over a checkbox gets nothing; its label ticks the box', sibling.result && /checkbox "Accept terms" \(checked\)/.test(s7.outline) && !s7.outline.includes('Sibling got it'), { sibling, o: s7.outline })
