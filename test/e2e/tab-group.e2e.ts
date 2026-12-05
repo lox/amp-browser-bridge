@@ -36,4 +36,10 @@ await message({ action: 'lend', tabId: other })
 const mine = await ev(`chrome.tabs.group({tabIds: [${other}]})`)
 await message({ action: 'stop', tabId: other })
 check('user-moved tab stays where the user put it', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === mine)
+
+// A tab left in a green Amp group with nothing lent, then lent: when that lend ends it leaves the group.
+await ev(`chrome.tabGroups.update(${mine}, {title: 'Amp', color: 'green'})`)
+await message({ action: 'lend', tabId: other })
+await message({ action: 'stop', tabId: other })
+check('a tab lent from a leftover Amp group returns ungrouped', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === -1, await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`))
 done()
