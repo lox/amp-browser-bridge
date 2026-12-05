@@ -1,5 +1,6 @@
 import type { PluginAPI, PluginToolContext } from '@ampcode/plugin'
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { Database } from 'bun:sqlite'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { createKeyClient, createMachineClient, generateMachineKey, machineIdentity, pairingCode, parseAddress, type BridgeClient } from './crypto'
@@ -41,31 +42,28 @@ function writeSaved(saved: Saved) {
   renameSync(tmp, stateFile())
 }
 
-/** Runs fn holding a lock file shared by every process on the machine; a lock older than 10 s is stale. */
-async function withStateLock<T>(fn: () => T): Promise<T> {
+/**
+ * Runs fn holding a lock shared by every process on the machine: an exclusive SQLite transaction,
+ * which the OS releases if the process dies, so no process ever has to judge a lock stale.
+ */
+function withStateLock<T>(fn: () => T): T {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
-  const lock = `${stateFile()}.lock`
-  for (let i = 0; ; i++) {
-    try {
-      closeSync(openSync(lock, 'wx', 0o600))
-      break
-    } catch {
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true })
-      } catch {}
-      if (i > 100) throw new Error(`Could not lock ${stateFile()}.`)
-      await Bun.sleep(50)
-    }
-  }
+  const db = new Database(join(stateDir(), 'lock.db'))
   try {
-    return fn()
+    db.exec('PRAGMA busy_timeout = 10000')
+    db.exec('BEGIN EXCLUSIVE')
+    try {
+      return fn()
+    } finally {
+      db.exec('COMMIT')
+    }
   } finally {
-    rmSync(lock, { force: true })
+    db.close()
   }
 }
 
-/** Records a browser address to pair with, after checking its key. Nothing in use changes yet. */
-async function savePairing(raw: string): Promise<string> {
+/** Records a browser address to pair with, after checking its key, and returns what it saved. Nothing in use changes yet. */
+function savePairing(raw: string): Saved {
   const address = raw.trim()
   const parsed = parseAddress(address)
   return withStateLock(() => {
@@ -80,7 +78,7 @@ async function savePairing(raw: string): Promise<string> {
     if (old?.address === address) delete next.candidate
     else next.candidate = address
     writeSaved(next)
-    return address
+    return next
   })
 }
 
@@ -119,35 +117,42 @@ function clientFor(): Client {
 
 /** browser_status, with what the agent should tell the user next. */
 async function status(ctx: PluginToolContext, address: unknown) {
-  if (typeof address === 'string' && address.trim()) await savePairing(address)
-  const saved = readSaved()
+  // With an address, probe exactly what this call saved, not whatever the file says later.
+  const saved = typeof address === 'string' && address.trim() ? savePairing(address) : readSaved()
   // A browser waiting to pair reports for itself; the browser in use stays in use until it pairs.
   if (saved?.candidate) {
     const candidate = machineClient(saved.key, saved.candidate)
+    const kept = saved.address || process.env.BROWSER_BRIDGE_KEY ? ' This machine keeps using the browser it used before until then.' : ''
     let s: any
     try {
       s = await candidate.request(ctx.thread.id, '/status', { signal: ctx.signal })
     } catch (error: any) {
-      s = { extension_connected: false, error: `Could not reach the browser at that address (${error?.message ?? error}).` }
+      // Chrome is open or not, but the request failed on the way: opening Chrome won't help.
+      const why = error?.rejected
+        ? `Chrome didn't accept the request to that address: the address may be from another Chrome profile, or a self-hosted reflector may be older than the extension (redeploy it from relay/).`
+        : `Could not reach the browser at that address (${error?.message ?? error}).`
+      return JSON.stringify({ candidate: true, error: why, next: `${why}${kept}` })
     }
-    const kept = saved.address || process.env.BROWSER_BRIDGE_KEY ? ' This machine keeps using the browser it used before until then.' : ''
+    // Only if no other thread picked another browser meanwhile: otherwise this status is for a browser that is no longer chosen.
+    const current = () => {
+      const now = readSaved()
+      return now?.key === saved.key && now.candidate === saved.candidate
+    }
     if (s.paired === true) {
-      // Only if no other thread picked another browser meanwhile.
-      const promoted = await withStateLock(() => {
-        const now = readSaved()
-        if (now?.key !== saved.key || now.candidate !== saved.candidate) return false
-        writeSaved({ key: now.key, address: saved.candidate })
-        return true
-      })
-      if (!promoted) return JSON.stringify({ ...s, tabs: [], next: 'Another thread on this machine chose a different browser while this one was checked. Call browser_status again.' })
+      const promoted = withStateLock(() => current() && (writeSaved({ key: saved.key, address: saved.candidate }), true))
+      if (!promoted) return superseded()
       return report(candidate, s)
     }
+    if (!current()) return superseded()
     if (!s.extension_connected) return JSON.stringify({ ...s, candidate: true, next: `The browser at that address isn't connected: ask the user to open Chrome there.${kept}` })
     return report(candidate, s, kept)
   }
-  const client = clientFor()
+  const client = saved?.address ? machineClient(saved.key, saved.address) : clientFor()
   return report(client, await client.request(ctx.thread.id, '/status', { signal: ctx.signal }))
 }
+
+const superseded = () =>
+  JSON.stringify({ conflict: true, next: 'Another thread on this machine chose a different browser while this one was checked. Call browser_status again.' })
 
 function report(client: Client, s: any, kept = '') {
   const out = (next?: string) => JSON.stringify(next ? { ...s, next } : s)

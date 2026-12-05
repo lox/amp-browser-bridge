@@ -95,16 +95,23 @@
   async function deriveRoot(secret) {
     if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error("Invalid bridge secret.");
     const raw = fromBase64url(secret);
-    const [gateBytes, auth, psk, regBytes] = await Promise.all([
+    const [gateBytes, auth, psk] = await Promise.all([
       hkdf(raw, ROOT_SALT, "gate", 32),
       hkdf(raw, ROOT_SALT, "auth", 32),
       hkdf(raw, ROOT_SALT, "psk", 32),
-      hkdf(raw, ROOT_SALT, "reg", 32),
     ]);
-    // reg registers this browser's address with the reflector; the address carries only its hash.
-    const reg = base64url(regBytes);
+    return {gate: base64url(gateBytes), auth, psk};
+  }
+
+  /**
+   * From the address's own random secret: reg, which registers this browser's address with the
+   * reflector, and addr, its SHA-256, which the address carries.
+   */
+  async function deriveAddress(secret) {
+    if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error("Invalid address secret.");
+    const reg = base64url(await hkdf(fromBase64url(secret), ROOT_SALT, "reg", 32));
     const addr = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(reg))));
-    return {gate: base64url(gateBytes), auth, psk, reg, addr};
+    return {reg, addr};
   }
 
   const bannerMac = (auth, connId, bPk) => hmacBase64url(auth, `${BANNER_CONTEXT}|${connId}|${bPk}`);
@@ -183,7 +190,7 @@
    * A request opens as a paired-machine request (v4, keyed with `identity`) or, from plugins
    * before pairing, as a request under the old shared key (`legacy: true`).
    */
-  async function createSession(root, identity) {
+  async function createSession(root, identity, reg) {
     const pair = await crypto.subtle.generateKey({name: "ECDH", namedCurve: "P-256"}, false, ["deriveBits"]);
     const bPk = base64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
     const connId = base64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -291,7 +298,7 @@
 
     return {
       gate: root.gate,
-      reg: root.reg,
+      reg,
       banner: {conn_id: connId, b_pk: bPk, sig},
       openRequest,
     };
@@ -305,6 +312,7 @@
     formatKey,
     parseKey,
     deriveRoot,
+    deriveAddress,
     createSession,
     generateIdentity,
     loadIdentity,

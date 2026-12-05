@@ -139,6 +139,10 @@ check('a machine that can act clicks after the user approves', !!clicked.ok && p
   const s = await status({ address: elsewhere })
   check('an offline candidate browser reports itself, not the working browser\'s tabs', s.extension_connected === false && s.candidate === true && /keeps using the browser it used before/.test(s.next) && !s.tabs?.length, s)
   check('and doesn\'t replace the working one', JSON.parse(readFileSync(file, 'utf8')).address === address)
+  // This browser's gate with another browser's key: Chrome is open but can't read the request (HTTP 401).
+  const wrongKey = formatAddress({ ...parseAddress(address), browserPk: e.getPublicKey(null, 'compressed') })
+  const rejected = await status({ address: wrongKey })
+  check('a rejected request is reported as such, not as Chrome being closed', /didn't accept/.test(rejected.next ?? '') && !/open Chrome/.test(rejected.next ?? '') && !rejected.tabs, rejected)
   const back = await status({ address })
   check('giving the working address again drops the candidate', back.paired === true && !JSON.parse(readFileSync(file, 'utf8')).candidate, back)
   check('and every tool still reaches the working browser', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))

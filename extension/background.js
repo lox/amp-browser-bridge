@@ -91,8 +91,15 @@ function ensureConfig() {
     }
     everUsed = used;
     const relay = stored.relay || BridgeCrypto.DEFAULT_RELAY;
-    const {addr} = await BridgeCrypto.deriveRoot(bridgeKey.secret);
-    return {secret: bridgeKey.secret, addr, relay, everUsed: used, identity: loadedIdentity};
+    // The address's registration secret, apart from the old shared key, so whoever still holds
+    // that key can never register as this browser's address.
+    let addressSecret = (await chrome.storage.local.get("addressSecret")).addressSecret;
+    if (typeof addressSecret !== "string") {
+      addressSecret = BridgeCrypto.generateSecret();
+      await chrome.storage.local.set({addressSecret});
+    }
+    const {reg, addr} = await BridgeCrypto.deriveAddress(addressSecret);
+    return {secret: bridgeKey.secret, reg, addr, relay, everUsed: used, identity: loadedIdentity};
   });
 }
 
@@ -528,7 +535,7 @@ async function connect() {
   if (seq !== connectSeq) return;
 
   const root = await BridgeCrypto.deriveRoot(cfg.secret);
-  const netSession = await BridgeCrypto.createSession(root, cfg.identity);
+  const netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
   if (seq !== connectSeq) return;
 
   if (socket) {
@@ -645,11 +652,12 @@ function runCommandWithTimeout(thread, tool, args, admit) {
 async function runCommand(thread, tool, rawArgs, admit) {
   const args = rawArgs || {};
   // Set once input may have reached the page: a failure after that leaves the outcome unknown.
-  const effects = {sent: false};
+  // admit checks the machine's grant again; each tool calls it right before its first browser effect.
+  const effects = {sent: false, admit: admit ?? (async () => {})};
   let tabId = null;
   try {
     if (tool === "open_tab") {
-      return {result: await openTab(thread, args.url, effects, admit)};
+      return {result: await openTab(thread, args.url, effects)};
     }
     const policy = await policyFor(thread, args.tab, true);
     tabId = policy.tabId;
@@ -663,8 +671,9 @@ async function runCommand(thread, tool, rawArgs, admit) {
     await badge();
     if (tool === "close_tab" && (await getHandoffs())[tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return.");
     if (tool === "close_tab" && !policy.opened) throw new Error(`The user lent tab ${tabId}; only they can stop lending it.`);
-    await admit();
-    const result = tool === "close_tab" ? await closeAmpTab(tabId) : await execute(thread, policy, tool, args, effects);
+    // Reading tools need a grant too; tools that change the page check it again at their effect.
+    await effects.admit();
+    const result = tool === "close_tab" ? await closeAmpTab(tabId, effects.admit) : await execute(thread, policy, tool, args, effects);
     return {result};
   } catch (error) {
     // Chrome refuses, or detaches from, a tab once it reaches the Web Store (by a redirect, or the
@@ -1989,6 +1998,7 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
     await cdp(target, "Runtime.evaluate", {contextId: await world(target), awaitPromise: true,
       expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
   }
+  await effects.admit();
   effects.sent = true;
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
@@ -2003,6 +2013,7 @@ async function replaceText(target, lend, ref, text, effects) {
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
+  await effects.admit();
   effects.sent = true;
   const focused = await isolated(at, backendNodeId, function () {
     this.focus();
@@ -2102,6 +2113,7 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
     const {backendNodeId, at} = await resolveRef(target, lend, ref);
     await uncovered(at, backendNodeId, ref);
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
+    await effects.admit();
     effects.sent = true;
     if (!await isolated(at, backendNodeId, function () {
       this.focus();
@@ -2110,6 +2122,7 @@ async function press(target, lend, ref, key, doc, url, focused, effects) {
       return active === this;
     })) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
   }
+  await effects.admit();
   effects.sent = true;
   await sendKey(target, event);
   return {pressed: key, ...(ref ? {ref} : {})};
@@ -2121,6 +2134,7 @@ async function select(target, lend, ref, value, effects) {
   // Matched, checked and changed in one step in the page, so it can't disable the option in between.
   // Set as a person would pick it: the page hears input and change, and like a plain click only this
   // option stays selected, in a multi-select too.
+  await effects.admit();
   effects.sent = true;
   const found = await isolated(at, backendNodeId, function (wanted) {
     if (!(this instanceof HTMLSelectElement)) return {error: "is not a <select>. For a custom dropdown, click it, then click the option"};
@@ -2192,6 +2206,7 @@ async function navigate(target, lend, raw, effects) {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
   if (!onLentSite(lend, url.href)) throw new Error(`This tab is limited to ${lend.site}. Ask the user to allow any site in the extension popup.`);
+  await effects.admit();
   effects.sent = true;
   const result = await cdp(target, "Page.navigate", {url: url.toString()});
   // A download ends the navigation with net::ERR_ABORTED, but it went ahead; the tab stays where it was.
@@ -2277,6 +2292,7 @@ async function detectChallenge(lend, waitMs) {
 
 async function scroll(target, dy, effects) {
   if (!Number.isFinite(dy) || Math.abs(dy) > 10_000) throw new Error("delta_y must be between -10000 and 10000.");
+  await effects.admit();
   effects.sent = true;
   // Instant, or on a page with scroll-behavior: smooth the scroll has barely started when this returns.
   await cdp(target, "Runtime.evaluate", {expression: `window.scrollBy({top: ${dy}, behavior: "instant"})`});
@@ -2651,13 +2667,13 @@ async function stop(tabId) {
   await endTab(tabId, {reason: "The user stopped lending the tab."});
 }
 
-async function openTab(thread, raw, effects, admit) {
+async function openTab(thread, raw, effects) {
   if (!await openingAllowed()) throw new Error("The user hasn't let Amp open tabs. Ask them to turn on \"Let Amp open tabs\" in the extension popup, or to lend a tab.");
   const url = new URL(raw);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
   if (isWebStore(url)) throw new Error(WEB_STORE);
   const win = await chrome.windows.getLastFocused({windowTypes: ["normal"]});
-  await admit();
+  await effects.admit();
   effects.sent = true;
   const tab = await chrome.tabs.create({windowId: win.id, url: url.toString(), active: false});
   pending.add(tab.id);
@@ -2713,10 +2729,12 @@ async function openTab(thread, raw, effects, admit) {
   }
 }
 
-async function closeAmpTab(tabId) {
+async function closeAmpTab(tabId, admit) {
   tabId = Number(tabId);
   const rec = (await getAmpTabs())[tabId];
   if (!rec?.opened || !await stillAmp(rec)) throw new Error(`Tab ${tabId} isn't a tab Amp opened.`);
+  // A machine's close, checked against its grant as it is now.
+  if (admit) await admit();
   // Removed straight after the check, so a tab the user just dragged out isn't closed.
   await chrome.tabs.remove(tabId).catch(() => {});
   await endTab(tabId, {ungroup: false, reason: "The tab was closed."});

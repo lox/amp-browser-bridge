@@ -110,9 +110,10 @@ check('handoff completes across service worker restart and ephemeral ECDH key ro
 // Displacing Chrome with a second connection on the same gate stays displaced across worker restart until explicit Reconnect.
 {
   const BC = (globalThis as any).BridgeCrypto
-  // A copied profile: same secret, so it registers both the gate and the address (reg).
-  const secret = await evaluate(sw, `chrome.storage.local.get('bridgeKey').then(s => s.bridgeKey.secret)`)
-  const fakeSession = await BC.createSession(await BC.deriveRoot(secret))
+  // A copied profile: the same secrets, so it registers both the gate and the address (reg).
+  const stored = await evaluate(sw, `chrome.storage.local.get(['bridgeKey', 'addressSecret'])`)
+  const { reg } = await BC.deriveAddress(stored.addressSecret)
+  const fakeSession = await BC.createSession(await BC.deriveRoot(stored.bridgeKey.secret), undefined, reg)
   const gate = fakeSession.gate
   const ws2 = new WebSocket(BRIDGE.replace('http', 'ws') + '/ext', { headers: { origin: 'chrome-extension://goknnphohomgekkahpdiphdfladfnmoc' } } as any)
   await new Promise<void>((res) => {

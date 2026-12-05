@@ -347,7 +347,7 @@ export function createMachineClient(address: Address, machineKey: string, name =
     checkBanner: wellFormedBanner,
     seal: (banner, req) => sealMachineRequest(id, banner, { ...req, name }),
     badBanner: 'The reflector returned a malformed browser key.',
-    rejected: "Chrome could not read this request: the browser address may be from another Chrome profile, or one machine's clock is off. Ask the user for the current browser address (Setup and status → Copy browser address).",
+    rejected: "Chrome could not read this request: the browser address may be from another Chrome profile, a self-hosted reflector may be older than the extension (redeploy it from relay/), or one machine's clock is off. Ask the user for the current browser address (Setup and status → Copy browser address).",
   })
   return { ...client, machine: id }
 }
@@ -472,7 +472,7 @@ function transport({ relay, gate, header, gateId, checkBanner, seal, badBanner, 
         }
         if (res.status === 404) return disconnectedReply(path)
         if (res.status === 401) {
-          throw new Error(rejected)
+          throw Object.assign(new Error(rejected), { rejected: true })
         }
         if (res.status >= 502 && res.status <= 504) {
           throw Object.assign(new Error(`The browser bridge reflector is temporarily unavailable (HTTP ${res.status}).`), { transient: true })
