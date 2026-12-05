@@ -61,7 +61,7 @@ bun run store publish    # once status says STAGED: publish it
 The store assigns its own ID (`STORE_ID` in `plugin/extension-id.ts`), whereas unpacked builds keep
 `UNPACKED_ID` (`goknnphohomgekkahpdiphdfladfnmoc`) via the `key` in `extension/manifest.json`.
 The plugin doesn't check the extension ID, so both builds work the same way; each install makes its
-own setup key.
+own browser address and orbs key, so machines pair again with the new install.
 
 To move an existing unpacked install to the store build, see the README's
 [troubleshooting](../README.md#troubleshooting).
@@ -112,7 +112,7 @@ threads appear. Rerun it after UI changes.
 **Single purpose:**
 
 ```text copy Copy Single Purpose
-Let the user's own Amp threads read and, with the user's permission, operate the browser tab the user lends them, and tabs the threads open themselves in an "Amp" tab group, end-to-end encrypted using the browser's setup key.
+Let the user's own Amp threads read and, with the user's permission, operate the browser tab the user lends them, and tabs the threads open themselves in an "Amp" tab group, end-to-end encrypted between the browser and each machine the user pairs.
 ```
 
 
@@ -183,12 +183,12 @@ Reviewers have no Amp account, so they can run the reflector locally on `127.0.0
 To try the extension locally on 127.0.0.1 without an Amp account:
 
 1. Install Bun (https://bun.sh), then: git clone https://github.com/lox/amp-browser-bridge && cd amp-browser-bridge && bun install && bun relay/server.ts
-2. Install the extension. On the setup page that opens, click "Change reflector", enter http://127.0.0.1:19989, and click Save. Click "Copy setup key", then in a second terminal export it without recording it in shell history:
+2. Install the extension. On the setup page that opens, click "Change reflector", enter http://127.0.0.1:19989, and click Save. Click "Copy orbs key", then in a second terminal export it without recording it in shell history:
    read -rs BROWSER_BRIDGE_KEY && export BROWSER_BRIDGE_KEY
    (paste the copied key and press Enter)
-3. Open any web page, click the extension's toolbar icon, and click "Lend this tab".
+3. Open any web page, click the extension's toolbar icon, and click "Lend this tab". Under Machines in the same popup, choose "Can act" for Orbs to try clicks (they start read only).
 4. Read the page as an Amp thread would:
    bun scripts/call.ts snapshot
-   Requests and responses are end-to-end encrypted with BROWSER_BRIDGE_KEY. It uses the lent tab; with several lent, pass its id, as in '{"tab":123,"ref":"e1"}'. Other tools: bun scripts/call.ts screenshot, and bun scripts/call.ts click '{"ref":"e1"}' with a ref from the snapshot.
+   Requests and responses are end-to-end encrypted with the orbs key in BROWSER_BRIDGE_KEY. It uses the lent tab; with several lent, pass its id, as in '{"tab":123,"ref":"e1"}'. Other tools: bun scripts/call.ts screenshot, and bun scripts/call.ts click '{"ref":"e1"}' with a ref from the snapshot.
 5. Hand the tab to the user: bun scripts/call.ts handoff '{"message":"Sign in, then click Continue"}'. A card appears on the page; Continue ends it.
 ```

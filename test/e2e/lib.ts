@@ -1,6 +1,6 @@
 // Shared helpers for the end-to-end scripts. test/e2e/run.ts starts the local blind reflector, the
 // test page and a headed Chrome with the extension for each script, and sets E2E_HOME to a fresh HOME.
-import { createClient, type BridgeClient } from '../../plugin/crypto'
+import { createKeyClient, type BridgeClient } from '../../plugin/crypto'
 
 export const EXT = 'goknnphohomgekkahpdiphdfladfnmoc'
 export const PAGE = 'http://127.0.0.1:8765'
@@ -11,12 +11,20 @@ export const dir = `${process.env.E2E_HOME}/.amp-browser-bridge`
 let cachedKey = ''
 let cachedClient: BridgeClient | undefined
 
-export const readSetupKey = async (): Promise<string> => (await message({ action: 'setupKey' })).setupKey
+/**
+ * The orbs key, which most scripts use as their one Amp machine. It lets orbs act (each tab's own
+ * setting still applies); new installs start it on Read only.
+ */
+export async function readOrbsKey(): Promise<string> {
+  await message({ action: 'machineAccess', id: 'orbs', access: 'act' })
+  return (await message({ action: 'orbsKey' })).orbsKey
+}
 
 async function client() {
-  const key = await readSetupKey()
+  // Orbs may act from the first request; a script that limits them later keeps its limit.
+  const key = cachedClient ? (await message({ action: 'orbsKey' })).orbsKey : await readOrbsKey()
   if (!cachedClient || cachedKey !== key) {
-    cachedClient = createClient(key)
+    cachedClient = createKeyClient(key)
     cachedKey = key
   }
   return cachedClient

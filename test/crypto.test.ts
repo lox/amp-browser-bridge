@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto'
 import '../extension/crypto.js'
-import { DEFAULT_RELAY, deriveRoot, formatKey, generateSecret, parseKey, sealRequest, verifyBanner } from '../plugin/crypto'
+import { DEFAULT_RELAY, deriveRoot, formatKey, generateMachineKey, generateSecret, machineIdentity, pairingCode, parseAddress, parseKey, parseOrbsKey, sealMachineRequest, sealRequest, verifyBanner } from '../plugin/crypto'
 
 const Browser = (globalThis as any).BridgeCrypto
 
@@ -136,4 +136,56 @@ test('rejects replays, expired timestamps, and ciphertexts from an earlier ephem
   decipher.setAAD(Buffer.from(`c2b|${captured.envelope.conn_id}|${captured.envelope.req_id}`))
   decipher.setAuthTag(raw.subarray(raw.length - 16))
   expect(() => Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()])).toThrow()
+})
+
+test('paired machines: only the browser identity reads v4 requests, proofs bind the machine key, and codes match', async () => {
+  const secret = Browser.generateSecret()
+  const browserRoot = await Browser.deriveRoot(secret)
+  const identity = await Browser.loadIdentity(await Browser.generateIdentity())
+  const session = await Browser.createSession(browserRoot, identity)
+
+  // The address round-trips between the extension's format and the plugin's parser.
+  const address = parseAddress(Browser.formatAddress(browserRoot.gate, identity, 'http://127.0.0.1:19989'))
+  expect(address.gate).toBe(browserRoot.gate)
+  expect(address.relay).toBe('http://127.0.0.1:19989')
+  expect(() => parseAddress('abb1_' + secret)).toThrow(/abb2a_/)
+
+  const machineKey = generateMachineKey()
+  const id = machineIdentity(machineKey, address.browserPk)
+  const sealed = sealMachineRequest(id, session.banner, { at: 1_000_000, thread: 'T-1', method: 'GET', path: '/status', body: '', name: 'wandi-gateway' })
+  const opened = await session.openRequest(sealed.envelope, 1_000_050)
+  expect(opened.legacy).toBe(false)
+  expect(opened.machine).toEqual({ pk: id.pk, name: 'wandi-gateway' })
+  expect(await opened.checkProof(await Browser.machinePsk(identity, id.pk))).toBe(true)
+  // Another machine's psk does not verify this proof.
+  const other = machineIdentity(generateMachineKey(), address.browserPk)
+  expect(await opened.checkProof(await Browser.machinePsk(identity, other.pk))).toBe(false)
+  expect(await Browser.pairingCode(identity, id.pk)).toBe(pairingCode(address.browserPk, id.pk))
+  expect(pairingCode(address.browserPk, id.pk)).not.toBe(pairingCode(address.browserPk, other.pk))
+  const res = await opened.sealResponse(200, '{"ok":true}')
+  expect(sealed.openResponse(res)).toEqual({ status: 200, body: '{"ok":true}' })
+
+  // A machine claiming someone else's public key can't produce their proof.
+  const forged = sealMachineRequest({ ...other, pk: id.pk }, session.banner, { at: 1_000_000, thread: '', method: 'GET', path: '/status', body: '' })
+  const openedForged = await session.openRequest(forged.envelope, 1_000_050)
+  expect(openedForged.machine.pk).toBe(id.pk)
+  expect(await openedForged.checkProof(await Browser.machinePsk(identity, id.pk))).toBe(false)
+
+  // Sealed to another browser's identity (a stale or wrong address), it opens as nothing.
+  const elsewhere = await Browser.loadIdentity(await Browser.generateIdentity())
+  const wrong = sealMachineRequest(machineIdentity(machineKey, Buffer.from(elsewhere.pk)), session.banner, { at: 1_000_000, thread: '', method: 'GET', path: '/status', body: '' })
+  expect(await session.openRequest(wrong.envelope, 1_000_050)).toBeNull()
+
+  // The old shared key still opens, marked legacy, with no machine.
+  const legacy = sealRequest(deriveRoot(secret), session.banner, { at: 1_000_000, thread: '', method: 'GET', path: '/status', body: '' })
+  const openedLegacy = await session.openRequest(legacy.envelope, 1_000_050)
+  expect(openedLegacy.legacy).toBe(true)
+  expect(openedLegacy.machine).toBeNull()
+
+  // The orbs key carries the address and a machine key Chrome made, which the plugin can use as is.
+  const orbsJwk = await Browser.generateIdentity()
+  const orbs = parseOrbsKey(Browser.formatOrbsKey(browserRoot.gate, identity, '', orbsJwk.d))
+  expect(orbs.address.gate).toBe(browserRoot.gate)
+  expect(machineIdentity(orbs.machineKey, orbs.address.browserPk).pk).toBe(Browser.publicKeyOf(orbsJwk))
+  expect(() => parseAddress(Browser.formatOrbsKey(browserRoot.gate, identity, '', orbsJwk.d))).toThrow(/secret/)
 })

@@ -3,7 +3,7 @@
 // so dragging a tab in lends it and dragging it out stops lending; WAIT shows everywhere while any
 // handoff waits; the popup shows the tab it opens on and lists the others; and the plugin's
 // allowances cover one thread on one site, in every Amp tab.
-import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, pair, readSetupKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
+import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, pair, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1', B = 'T-00000000-0000-0000-0000-0000000000b1'
 let { send: sw } = await wakeWorker()
@@ -136,7 +136,7 @@ await ev(`chrome.tabs.remove(${third})`)
 // The plugin: every page tool needs a tab, and an allowance covers one thread on one site, in every Amp tab.
 await showTab(FIRST)
 await message({ action: 'lend', tabId: first })
-process.env.BROWSER_BRIDGE_KEY = await readSetupKey()
+process.env.BROWSER_BRIDGE_KEY = await readOrbsKey()
 const tools = new Map<string, any>()
 await (await import('../../plugin/index')).default({ registerTool: (t: any) => tools.set(t.name, t), logger: { log() {} }, onDispose() {}, attachments: { upload: async () => { throw new Error('offline') } } } as any)
 const dialogs: any[] = []

@@ -1,16 +1,17 @@
 // Multi-runner and orb workflow through the blind reflector:
-// 1. Missing BROWSER_BRIDGE_KEY fails with actionable instructions naming `manage_amp` and `--amp-env`,
-//    with zero `~/.amp-browser-bridge` dotfiles written to disk.
-// 2. Multiple runner/orb processes sharing `BROWSER_BRIDGE_KEY` work without `amp` on PATH, without
+// 1. An unpaired machine with no BROWSER_BRIDGE_KEY fails with actionable instructions (pair with the
+//    browser address, or the orbs key through `manage_amp`), writing nothing to ~/.amp-browser-bridge.
+// 2. Multiple orb processes sharing the orbs key in `BROWSER_BRIDGE_KEY` work without `amp` on PATH, without
 //    port-binding races, and coordinate via Chrome's 10-minute tab lease.
 // 3. Restarting Chrome's service worker mid-handoff rotates its ephemeral P-256 ECDH key (HTTP 409
 //    banner refresh on polls) while keeping the handoff alive until the user clicks Continue.
-// 4. Rotating the setup key in Chrome revokes the old key, clears site allowances so approvals do
+// 4. A new orbs key in Chrome revokes the old one, clears site allowances so approvals do
 //    not carry across browser identities, and keeps a displaced browser displaced across worker restarts.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import '../../extension/crypto.js'
-import { BRIDGE, PAGE, cdp, check, dir, done, evaluate, message, pageTarget, pair, readSetupKey, restartWorker, showTab, trustedClick, until, wakeWorker } from './lib'
+import { parseOrbsKey } from '../../plugin/crypto'
+import { BRIDGE, PAGE, cdp, check, dir, done, evaluate, message, pageTarget, pair, readOrbsKey, restartWorker, showTab, trustedClick, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1'
 const B = 'T-00000000-0000-0000-0000-0000000000b2'
@@ -18,7 +19,7 @@ const B = 'T-00000000-0000-0000-0000-0000000000b2'
 let { send: sw } = await wakeWorker()
 await pair()
 await until(async () => (await message({ action: 'state' })).connected === true)
-const initialKey = await readSetupKey()
+const initialKey = await readOrbsKey()
 
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 await showTab(`${PAGE}/`)
@@ -59,12 +60,12 @@ const run = async (name: string, input: any, c: any) => {
   }
 }
 
-// Missing BROWSER_BRIDGE_KEY explains `manage_amp` and `--amp-env`, and creates no `~/.amp-browser-bridge` directory.
+// No key and no pairing explains both ways in, and creates no `~/.amp-browser-bridge` directory.
 const missing = await run('browser_status', {}, makeCtx(A))
-check('missing BROWSER_BRIDGE_KEY points to Copy setup key, manage_amp, and runner env', /Copy setup key/.test(missing.err ?? '') && /manage_amp/.test(missing.err ?? ''), missing)
+check('an unpaired machine is pointed to Copy browser address, and orbs to Copy orbs key through manage_amp', /Copy browser address/.test(missing.err ?? '') && /Copy orbs key/.test(missing.err ?? '') && /manage_amp/.test(missing.err ?? ''), missing)
 check('no ~/.amp-browser-bridge directory is created', !existsSync(dir))
 
-// Setting BROWSER_BRIDGE_KEY works immediately without `amp` on PATH.
+// Setting BROWSER_BRIDGE_KEY to the orbs key works immediately without `amp` on PATH.
 process.env.BROWSER_BRIDGE_KEY = initialKey
 const firstStatus = await run('browser_status', {}, makeCtx(A))
 check('BROWSER_BRIDGE_KEY works on a runner without amp on PATH', JSON.parse(firstStatus.ok ?? '{}').extension_connected === true, firstStatus)
@@ -110,13 +111,13 @@ check('handoff completes across service worker restart and ephemeral ECDH key ro
 // Displacing Chrome with a second connection on the same gate stays displaced across worker restart until explicit Reconnect.
 {
   const BC = (globalThis as any).BridgeCrypto
-  const parsed = BC.parseKey(initialKey)
-  const root = await BC.deriveRoot(parsed.secret)
-  const fakeSession = await BC.createSession(root)
+  // Any well-formed banner on this browser's gate displaces it; the reflector can't tell.
+  const fakeSession = await BC.createSession(await BC.deriveRoot(BC.generateSecret()))
+  const gate = parseOrbsKey(initialKey).address.gate
   const ws2 = new WebSocket(BRIDGE.replace('http', 'ws') + '/ext', { headers: { origin: 'chrome-extension://goknnphohomgekkahpdiphdfladfnmoc' } } as any)
   await new Promise<void>((res) => {
     ws2.onmessage = (e) => JSON.parse(String(e.data)).type === 'registered' && res()
-    ws2.onopen = () => ws2.send(JSON.stringify({ type: 'register', gate: fakeSession.gate, banner: fakeSession.banner }))
+    ws2.onopen = () => ws2.send(JSON.stringify({ type: 'register', gate, banner: fakeSession.banner }))
   })
   check('Chrome marks itself displaced on 4001', await until(async () => /Another browser/.test((await message({ action: 'state' })).bridgeError)))
   ;({ send: sw } = await restartWorker())
@@ -128,13 +129,14 @@ check('handoff completes across service worker restart and ephemeral ECDH key ro
   check('explicit Reconnect clears displaced state and reconnects', await until(async () => (await message({ action: 'state' })).connected === true))
 }
 
-// Rotate key in Chrome: old key stops working, and updating BROWSER_BRIDGE_KEY requires fresh site approval.
-await message({ action: 'rotateKey' })
+// New key for orbs in Chrome: the old orbs key stops working, and the new one needs fresh site approval.
+await message({ action: 'revokeMachine', id: 'orbs' })
 await until(async () => (await message({ action: 'state' })).connected === true)
-const rotatedKey = await readSetupKey()
+const rotatedKey = await readOrbsKey()
 check('rotated key differs from the initial key', rotatedKey !== initialKey)
-const afterRotate = await run('browser_snapshot', {}, makeCtx(A))
-check('old key can no longer read Chrome after rotation', /disconnected|not connected|rejected/i.test(afterRotate.err ?? ''), afterRotate)
+const afterRotate = JSON.parse((await run('browser_status', {}, makeCtx(A))).ok ?? '{}')
+check('old orbs key can no longer read Chrome after a new key, and is told to copy it again', !afterRotate.tabs?.length && /new key/.test(afterRotate.next ?? ''), afterRotate)
+check('nor run page tools', /new key/.test((await run('browser_snapshot', {}, makeCtx(A))).err ?? ''))
 
 process.env.BROWSER_BRIDGE_KEY = rotatedKey
 const snap2 = (await run('browser_snapshot', {}, makeCtx(A))).ok as string

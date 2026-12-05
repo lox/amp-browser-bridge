@@ -8,7 +8,7 @@ and its stateless ciphertext reflector. It is open source: <https://github.com/l
 
 ## What the extension reads
 
-Nothing until an Amp thread holding your browser's setup key asks, and then only in tabs Amp works
+Nothing until an Amp thread on a machine you paired (or an orb holding your orbs key) asks, and then only in tabs Amp works
 in: the tab you lent with **Lend this tab**, and tabs a thread opens itself, which open in the
 background in a green **Amp** tab group. From each:
 
@@ -27,7 +27,7 @@ debugging bar.
 ## Where that data goes
 
 Commands from your Amp thread and responses from the extension are encrypted end to end (`AES-256-GCM`
-with ephemeral `P-256` ECDH keys derived alongside your local setup key) before leaving either side.
+with ephemeral `P-256` ECDH keys combined with your browser's identity key and each machine's own key) before leaving either side.
 They pass through a stateless WebSocket reflector (`https://amp-browser-bridge.fly.dev` by default,
 or a reflector URL you configure yourself in **Setup and status**).
 
@@ -53,8 +53,8 @@ On your computer, in Chrome's extension storage:
 
 ## Your choices
 
-Lend a tab only to sites you are happy for your Amp threads to see. You can stop lending or rotate
-your setup key at any time from the extension, self-host the reflector from `relay/`, and remove
+Lend a tab only to sites you are happy for your Amp threads to see. You can stop lending, limit a
+machine to reading, or revoke it at any time from the extension, self-host the reflector from `relay/`, and remove
 the extension from `chrome://extensions`.
 
 ## Contact

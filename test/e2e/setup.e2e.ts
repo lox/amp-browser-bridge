@@ -1,6 +1,6 @@
-// The setup page from first install through lending, extension reload, and key rotation.
-import { createClient } from '../../plugin/crypto'
-import { BRIDGE, EXT, PAGE, api, cdp, check, clickElement, done, evaluate, openPopup, openTarget, readSetupKey, reloadExtension, shot, showTab, targets, until } from './lib'
+// The setup page from first install through lending, extension reload, and a new orbs key.
+import { createKeyClient } from '../../plugin/crypto'
+import { BRIDGE, EXT, PAGE, api, cdp, check, clickElement, done, evaluate, message, openPopup, openTarget, readOrbsKey, reloadExtension, shot, showTab, targets, until } from './lib'
 
 const SETUP = `chrome-extension://${EXT}/setup.html`
 const steps = (page: any) => evaluate(page, `Object.fromEntries([...document.querySelectorAll('.step')].map(s => [s.id, s.className.replace('step', '').trim()]))`)
@@ -27,19 +27,22 @@ await setup('Input.insertText', { text: BRIDGE })
 await clickElement(setup, `document.getElementById('saveRelay')`)
 check('connecting to the reflector turns step 1 green', await until(async () => (await steps(setup)).relay === 'ok'), await steps(setup))
 check('step 1 names the reflector URL', (await detail(setup, 'relay')).includes(BRIDGE), await detail(setup, 'relay'))
-check('step 2 waits for Amp before first use', (await steps(setup)).amp === '' && /Copy setup key/.test(await detail(setup, 'amp')), await detail(setup, 'amp'))
+check('step 2 waits for a machine before first use, explaining pairing and the orbs key', (await steps(setup)).amp === '' && /Copy browser address/.test(await detail(setup, 'amp')) && /Copy orbs key/.test(await detail(setup, 'amp')), await detail(setup, 'amp'))
+check('a new install offers no old setup key', !(await evaluate(setup, `!!document.getElementById('copyKey').offsetParent`)))
 check('nothing lent yet', (await steps(setup)).lent === '')
-check('no raw setup key is rendered into the page text', !(await evaluate(setup, `document.body.textContent`)).includes('abb1_'))
 await shot('1-relay-connected')
 
-// Copy setup key, then connect from Amp: step 2 turns green.
-await clickElement(setup, `document.getElementById('copyKey')`)
-check('Copy setup key confirms the copy', await until(async () => /Copied/.test(await evaluate(setup, `document.getElementById('copyNote').textContent`))))
-const oldKey = await readSetupKey()
-const oldClient = createClient(oldKey)
-check('Amp reaches the extension end-to-end', (await api('/status', null)).extension_connected === true)
+// Copy the address and the orbs key; neither is ever rendered into the page.
+await clickElement(setup, `document.getElementById('copyAddress')`)
+check('Copy browser address confirms the copy', await until(async () => /Copied/.test(await evaluate(setup, `document.getElementById('copyNote').textContent`))))
+await clickElement(setup, `document.getElementById('copyOrbsKey')`)
+check('Copy orbs key says where to save it', await until(async () => /BROWSER_BRIDGE_KEY/.test(await evaluate(setup, `document.getElementById('copyNote').textContent`))))
+check('no address or key is rendered into the page text', !/abb[12]/.test(await evaluate(setup, `document.body.textContent`)))
+const oldKey = await readOrbsKey()
+const oldClient = createKeyClient(oldKey)
+check('Amp reaches the extension end-to-end over the orbs key', (await api('/status', null)).extension_connected === true)
 await showTab(SETUP)
-check('step 2 turns green once Amp has connected', await until(async () => (await steps(setup)).amp === 'ok'), await detail(setup, 'amp'))
+check('step 2 turns green once orbs have connected', await until(async () => (await steps(setup)).amp === 'ok' && /orbs/.test(await detail(setup, 'amp'))), await detail(setup, 'amp'))
 await shot('2-amp-connected')
 
 // Lend the test page from the real toolbar popup.
@@ -61,17 +64,11 @@ await showTab(SETUP)
 check('the setup page shows connected with Amp and nothing lent', await until(async () => { const s = await steps(setup); return s.relay === 'ok' && s.amp === 'ok' && s.lent === '' }), await steps(setup))
 await shot('4-after-reload')
 
-// Rotating the key revokes the previous client immediately and resets step 2 until the new key is used.
-await clickElement(setup, `document.getElementById('rotateKey')`)
-check('Rotate key resets step 2', await until(async () => (await steps(setup)).amp === '' && (await steps(setup)).relay === 'ok'))
-let oldRejected = false
-try {
-  await oldClient.request('', '/status')
-} catch (e: any) {
-  oldRejected = /rejected|unauthorized|not connected/i.test(e.message)
-}
-// Either the old gate channel has no listener (disconnected) or decryption rejected the old key.
-const oldStatus = oldRejected ? { extension_connected: false } : await oldClient.request('', '/status')
-check('the rotated-out key can no longer reach this browser', oldRejected || oldStatus.extension_connected === false, oldStatus)
-check('the new key reaches the browser and turns step 2 green again', (await api('/status', null)).extension_connected === true && (await until(async () => (await steps(setup)).amp === 'ok')))
+// A new orbs key revokes the old one at once.
+const a = await message({ action: 'address' })
+await message({ action: 'revokeMachine', id: 'orbs' })
+check('the browser address stays the same', (await message({ action: 'address' })).address === a.address)
+const oldStatus = await oldClient.request('', '/status')
+check('the replaced orbs key can no longer reach tabs', !oldStatus.tabs?.length && /new key/.test(oldStatus.error ?? ''), oldStatus)
+check('the new orbs key reaches the browser', (await api('/status', null)).extension_connected === true)
 done()
