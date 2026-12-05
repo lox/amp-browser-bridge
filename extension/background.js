@@ -900,24 +900,8 @@ async function clickables(target) {
       found.add(i);
     }
   }
-  const overlapsSiblingBox = (i) => {
-    const b = layoutMap.get(i)?.bounds;
-    if (!b || infoOf(i).label) return false;
-    const [x1, y1, w1, h1] = b;
-    for (const s of kids.get(nodes.parentIndex[i]) || []) {
-      if (s === i || tagOf(s) !== "input") continue;
-      const type = norm(attr(s, "type")).toLowerCase();
-      if (type !== "checkbox" && type !== "radio") continue;
-      const sb = layoutMap.get(s)?.bounds;
-      if (!sb || sb[2] > 24 || sb[3] > 24) continue;
-      const [x2, y2, w2, h2] = sb;
-      if (x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1) return true;
-    }
-    return false;
-  };
   const hints = new Map();
   for (const i of found) {
-    if (overlapsSiblingBox(i)) continue;
     hints.set(nodes.backendNodeId[i], cleanIconClass(attr(i, "class"), layoutMap.get(i)?.bounds, styleSheetGenerated));
   }
   const index = new Map(nodes.backendNodeId.map((b, i) => [b, i]));
@@ -1238,8 +1222,9 @@ function hitMatchesPrimary(h) {
   for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
-    if (n !== this && n.matches?.(NESTED)) return false;
+  // Check the label's branch, not shared structural ancestors such as a focusable dialog.
+  for (let n = h; n && !n.contains?.(this); n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
   }
   return true;
 }
@@ -1261,8 +1246,9 @@ function hitMatchesFallback(h) {
   }
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
-  for (let n = h; n && n !== label; n = n.parentNode || n.host) {
-    if (n !== this && n.matches?.(NESTED)) return false;
+  // A separate actionable wrapper around the label isn't part of the approved control.
+  for (let n = h; n && !n.contains?.(this); n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
   }
   return true;
 }

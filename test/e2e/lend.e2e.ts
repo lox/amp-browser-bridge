@@ -83,7 +83,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const dsm = await call(A, 'click', { ref: refOf((await call(A, 'snapshot')).result, /checkbox "Enable Recycle Bin"/) })
   const s6 = (await call(A, 'snapshot')).result
   const shown = (await pg('Runtime.evaluate', { expression: 'document.getElementById("dsm-icon").classList.contains("on")', returnByValue: true })).result.value
-  check('checkbox drawn over by its own picture (Synology DSM) inside a tabindex="-1" dialog is clicked through its label without a duplicate sprite ref', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline) && !/syno-ux-checkbox-icon/.test(s6.outline), { dsm, shown, o: s6.outline })
+  check('checkbox drawn over by its own picture inside a tabindex="-1" dialog is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
   const sibling = await call(A, 'click', { ref: refOf(s6, /checkbox "Accept terms"/) })
   const s7 = (await call(A, 'snapshot')).result
   check('a clickable sibling over a checkbox gets nothing; its label ticks the box', sibling.result && /checkbox "Accept terms" \(checked\)/.test(s7.outline) && !s7.outline.includes('Sibling got it'), { sibling, o: s7.outline })
@@ -91,6 +91,20 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a covered checkbox whose label is a link is refused', /covers/.test(tos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Link got it'), tos)
   const ariaTos = await call(A, 'click', { ref: refOf(s7, /checkbox "ARIA terms"/) })
   check('a checkbox covered at its centre by an ARIA link inside its label is refused', /covers/.test(ariaTos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('ARIA link got it'), ariaTos)
+  const wrappedRef = refOf(s7, /checkbox "Wrapped label"/)
+  const wrapped = await call(A, 'click', { ref: wrappedRef })
+  let safety = (await call(A, 'snapshot')).result
+  check('label fallback refuses an actionable ancestor outside the input branch', /covers/.test(wrapped.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), wrapped)
+  await pg('Runtime.evaluate', { expression: `(() => {
+    const label = document.querySelector('label[for="external-label"]');
+    label.parentElement.style.left = '0';
+    label.style.cssText = 'display:block;width:200px;height:22px';
+  })()` })
+  const coveredLabel = await call(A, 'click', { ref: wrappedRef })
+  safety = (await call(A, 'snapshot')).result
+  check('the primary input point also refuses a covering label inside a separate action', /covers/.test(coveredLabel.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), coveredLabel)
+  const visual = await call(A, 'click', { ref: refOf(safety, /clickable \(class "state-toggle-icon"\)/) })
+  check('a visual control overlapping an AX-hidden checkbox retains a working ref', visual.result && (await call(A, 'snapshot')).result.outline.includes('Visual toggle clicked'), visual)
   const hidden = await call(A, 'click', { ref: refOf(s7, /button "Hidden button"/) })
   check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
