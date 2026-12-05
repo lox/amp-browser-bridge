@@ -429,6 +429,7 @@ async function runCommand(thread, tool, rawArgs) {
     if (tool !== "close_tab") {
       if (policy.opened) await attach(tabId);
       await thaw(tabId);
+      if (INPUT.has(tool)) await wake(tabId);
     }
     await badge();
     if (tool === "close_tab" && (await getHandoffs())[tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return.");
@@ -2284,6 +2285,19 @@ async function attach(tabId) {
  */
 async function thaw(tabId) {
   if ((await chrome.tabs.get(tabId)).frozen) await cdp({tabId}, "Page.setWebLifecycleState", {state: "active"});
+}
+
+/** Tools that send mouse or key input, which Chrome drops in a tab it has never shown. */
+const INPUT = new Set(["click", "type", "fill", "press", "select"]);
+
+/**
+ * Chrome drops input to a background tab it has never drawn, such as one Amp opened, though the
+ * dispatch reports success. Capturing a single pixel draws the page first. A capture is invisible to
+ * the page, unlike toggling focus emulation, which fires focus and blur in a tab the user lent.
+ */
+async function wake(tabId) {
+  if ((await chrome.tabs.get(tabId)).active) return;
+  await cdp({tabId}, "Page.captureScreenshot", {format: "jpeg", quality: 10, clip: {x: 0, y: 0, width: 1, height: 1, scale: 1}});
 }
 
 const ACCESS = new Set(["read", "site", "any"]);

@@ -2,7 +2,7 @@
 // green Amp group next to the lent tab, page tools in them, shared by every thread, a handoff in one
 // ended from the popup, idle close by the extension's own alarm, turning it off, and tabs that
 // become the user's.
-import { PAGE, api, call, check, done, known, evaluate, message, openPopup, pair, refOf, shot, until, wakeWorker } from './lib'
+import { PAGE, api, call, check, done, evaluate, message, openPopup, pair, refOf, shot, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
 const IDLE_MS = 10 * 60_000 // AGENT_TAB_IDLE_MS in extension/background.js
@@ -53,14 +53,13 @@ await shot('1-agent-tabs')
 let snap = (await call(B, 'snapshot', { tab: tabB2 })).result
 const button = refOf(snap, /button "Press me"/), box = refOf(snap, /textbox "Search"/)
 check('snapshot of a background tab', !!button && !!box, snap)
-// A real window drops mouse and key input to a tab that was never shown, though the tools report success.
-const NEVER_SHOWN = 'input to a never-shown background tab is dropped'
+// A real window drops mouse and key input to a tab it never drew; the extension draws it first.
 check('click reports success in an opened tab (any site, not read only)', (await call(B, 'click', { tab: tabB2, ref: button })).result?.clicked === button)
-known('…and the page got the click', /"Clicked!"/.test((await call(B, 'snapshot', { tab: tabB2 })).result?.outline), NEVER_SHOWN)
+check('…and the page got the click', /"Clicked!"/.test((await call(B, 'snapshot', { tab: tabB2 })).result?.outline))
 const typed = await call(B, 'type', { tab: tabB2, ref: box, text: 'hub', submit: true })
 check('type works in a background tab', typed.result?.typed === box, typed)
 snap = (await call(B, 'snapshot', { tab: tabB2 })).result
-known('…and Enter submitted the form', /Submitted: hub/.test(snap?.outline), NEVER_SHOWN)
+check('…and Enter submitted the form', /Submitted: hub/.test(snap?.outline), snap?.outline)
 const nav = await call(B, 'navigate', { tab: tabB2, url: 'http://localhost:8765/other.html' })
 check('navigate to another site in an opened tab', nav.result?.url?.includes('localhost'), nav)
 const shotB = (await call(B, 'screenshot', { tab: tabB })).result
