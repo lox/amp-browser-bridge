@@ -526,6 +526,12 @@ async function routeRequest(req, who, cfg) {
 
 const DISPLACED_MSG = "Another browser connected with this browser's address. Click Reconnect to take over.";
 
+/** The one pending reconnect: scheduling another replaces it, so a stale timer never closes a newer socket. */
+function reconnectIn(ms) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => connect(), ms);
+}
+
 async function connect() {
   const seq = ++connectSeq;
   clearTimeout(reconnectTimer);
@@ -538,7 +544,7 @@ async function connect() {
   const retry = (error) => {
     if (seq !== connectSeq) return;
     lastError = String(error?.message || error);
-    reconnectTimer = setTimeout(() => connect(), 2500 + Math.floor(Math.random() * 2000));
+    reconnectIn(2500 + Math.floor(Math.random() * 2000));
   };
   let cfg, netSession;
   try {
@@ -635,11 +641,11 @@ async function connect() {
     }
     if (event.code === 1008) {
       lastError = `The reflector rejected registration (${event.reason || "invalid handshake"}).`;
-      reconnectTimer = setTimeout(() => connect(), 10_000);
+      reconnectIn(10_000);
       return;
     }
     lastError = `Cannot reach reflector at ${cfg.relay}; retrying.`;
-    reconnectTimer = setTimeout(() => connect(), 2500 + Math.floor(Math.random() * 2000));
+    reconnectIn(2500 + Math.floor(Math.random() * 2000));
   };
 }
 
