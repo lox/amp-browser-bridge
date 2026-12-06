@@ -193,8 +193,12 @@ function controls(page: Send) {
     text: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).textContent`),
     visible: (id: string) => evaluate(page, `!!document.getElementById(${JSON.stringify(id)}).offsetParent`),
     checked: (id: string) => evaluate(page, `document.getElementById(${JSON.stringify(id)}).checked`),
-    // A click on an element found by a CSS selector, such as a button in one row of a list.
-    clickQuery: (selector: string) => clickElement(page, `document.querySelector(${JSON.stringify(selector)})`),
+    // A click on an element found by a CSS selector, such as a button in one row of a list. The setup
+    // page draws its lists on a poll, so this waits for the element to appear first.
+    clickQuery: async (selector: string) => {
+      await until(async () => (await evaluate(page, `!!document.querySelector(${JSON.stringify(selector)})`)) === true)
+      return clickElement(page, `document.querySelector(${JSON.stringify(selector)})`)
+    },
     close: () => evaluate(page, 'window.close()').catch(() => {}),
   }
 }
