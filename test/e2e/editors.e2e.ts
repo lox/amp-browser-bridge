@@ -51,6 +51,31 @@ for (const [ed, name, label] of editors) {
 }
 
 {
+  // Clearing an editor deletes its text rather than pasting nothing.
+  const ref = refOf(await snapshot(), /textbox "Cursor at row/)
+  const r = await call(A, 'fill', { ref, value: '' })
+  check('fill with nothing clears an editor', r.result?.filled === ref && (await value('ace')) === '', { r, value: await value('ace') })
+  await call(A, 'fill', { ref: refOf(await snapshot(), /textbox "Cursor at row/), value: 'back' })
+}
+
+{
+  // A transparent <input> over slots drawn by the page is an ordinary field, not an editor.
+  const ref = refOf(await snapshot(), /textbox "Code"$/)
+  const r = await call(A, 'fill', { ref, value: '123456' })
+  check('a transparent one-time-code input fills as a field', r.result?.filled === ref && (await evaluate(page, `document.getElementById('code').value`)) === '123456', r)
+}
+
+{
+  // A dialog mounted inside the editor's own box blocks typing too.
+  const ref = refOf(await snapshot(), /textbox "Cursor at row/)
+  await evaluate(page, `(() => { const d = document.createElement('div'); d.id = 'inner'; d.setAttribute('role', 'dialog'); d.textContent = 'Discard changes?'; d.style.cssText = 'position:absolute;inset:0;background:#fff;z-index:99'; document.getElementById('ace').append(d) })()`)
+  const before = await value('ace')
+  const r = await call(A, 'fill', { ref, value: 'behind the dialog' })
+  check('a dialog inside an editor blocks filling it', /covers/.test(r.error ?? '') && (await value('ace')) === before, r)
+  await evaluate(page, `document.getElementById('inner').remove()`)
+}
+
+{
   // A dialog over the editor still blocks typing into the editor's hidden input.
   const ref = refOf(await snapshot(), /textbox "Cursor at row/)
   await evaluate(page, `(() => { const d = document.createElement('div'); d.id = 'over'; d.textContent = 'Cookie banner'; d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:99'; document.body.append(d) })()`)

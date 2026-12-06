@@ -4,6 +4,8 @@
 <style>.ed{height:120px;width:600px;border:1px solid #999;margin:8px 0}</style>
 <script>window.editors = {}</script>
 <h1>Editors</h1>
+<!-- Not an editor: a one-time-code field drawn as slots under a transparent input. -->
+<div style="position:relative;width:240px;height:40px"><span id="slots">_ _ _ _ _ _</span><input id="code" aria-label="Code" autocomplete="one-time-code" style="position:absolute;inset:0;opacity:0" oninput="slots.textContent = '•'.repeat(this.value.length).padEnd(6, '_').split('').join(' ')"></div>
 <h2>CodeMirror 5</h2>
 <textarea id="cm5">{"cm5": "original"}</textarea>
 <h2>CodeMirror 6</h2>
