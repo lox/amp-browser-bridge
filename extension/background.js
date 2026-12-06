@@ -535,10 +535,6 @@ function reconnectIn(ms) {
 async function connect() {
   const seq = ++connectSeq;
   clearTimeout(reconnectTimer);
-  if (await session.get("displaced")) {
-    lastError = DISPLACED_MSG;
-    return;
-  }
   // Every way of failing before the socket exists tries again soon, as a dropped socket does,
   // rather than leaving the browser offline until the next alarm.
   const retry = (error) => {
@@ -548,6 +544,10 @@ async function connect() {
   };
   let cfg, netSession;
   try {
+    if (await session.get("displaced")) {
+      lastError = DISPLACED_MSG;
+      return;
+    }
     cfg = await ensureConfig();
     if (seq !== connectSeq) return;
     const root = await BridgeCrypto.deriveRoot(cfg.secret);
