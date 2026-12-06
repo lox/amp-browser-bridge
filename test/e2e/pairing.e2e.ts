@@ -76,6 +76,7 @@ check('an unpaired machine can\'t read tabs', /hasn't approved/.test(early.err ?
 const paired = await status()
 check('once Chrome allows it, the address becomes the one in use', JSON.parse(readFileSync(file, 'utf8')).address === address && !JSON.parse(readFileSync(file, 'utf8')).candidate)
 check('once allowed, it is read only, apart from the tab\'s own setting', paired.paired === true && paired.machine?.name === 'wandi-gateway' && paired.machine.access === 'read' && paired.tabs?.[0]?.access === 'site', paired)
+check('plugins from before pairing don\'t see the tab as actionable', paired.tab?.allow_actions === false && paired.tab?.any_origin === false, paired.tab)
 check('a read only machine reads the page', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
 const refused = await run('browser_click', { ref: 'e1' })
 check('the plugin refuses to act before asking, and points to Can act for this machine, not the tab', /Can act for “wandi-gateway”/.test(refused.err ?? '') && prompts === 0, refused)
@@ -107,7 +108,7 @@ const machineId = (await message({ action: 'state' })).machines.find((m: any) =>
 await (await openSetupPage()).clickQuery(`#machines li[data-machine="${machineId}"] [data-access="act"]`)
 await until(async () => (await message({ action: 'state' })).machines.find((m: any) => m.id === machineId)?.access === 'act')
 const acting = await status()
-check('Can act shows the tab\'s own setting', acting.tabs?.[0]?.access === 'site', acting)
+check('Can act shows the tab\'s own setting', acting.tabs?.[0]?.access === 'site' && acting.tab?.allow_actions === true, acting)
 const snap = (await run('browser_snapshot')).ok as string
 const btn = snap.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
 const clicked = await run('browser_click', { ref: btn })
