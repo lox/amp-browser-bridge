@@ -72,9 +72,6 @@ for (const script of scripts) {
     // Clean env: never pass real BROWSER_BRIDGE_* secrets into e2e scripts.
     const childEnv: Record<string, string | undefined> = { ...process.env, HOME: home, E2E_HOME: home, ...(shots ? { E2E_SHOTS: shots } : {}) }
     delete childEnv.BROWSER_BRIDGE_KEY
-    delete childEnv.BROWSER_BRIDGE_RELAY
-    delete childEnv.BROWSER_BRIDGE_URL
-    delete childEnv.BROWSER_BRIDGE_TOKEN
     delete childEnv.AMP_BROWSER_BRIDGE_ROLE
     delete childEnv.AMP_BROWSER_BRIDGE_HOME
     delete childEnv.AMP_BROWSER_BRIDGE_NAME

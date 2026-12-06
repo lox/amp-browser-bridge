@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-Works with [Amp](https://ampcode.com) threads in orbs and on any runner (macOS or Linux), using your existing browser logins — no local daemon, runner portal, or macOS Amp app required.
+Works with [Amp](https://ampcode.com) threads in orbs and on any runner (macOS or Linux), using your existing browser logins.
 
 Amp asks before clicking or typing, and hands the tab back to you for logins, 2FA, and payments.
 
@@ -18,7 +18,6 @@ Heavily inspired by [OpenCode Browse](https://opencode.ai/product/browse).
 - During a handoff, Amp can't see or touch the tab until you click **Continue**.
 - Traffic between Amp and Chrome is **end-to-end encrypted with forward secrecy**. The stateless reflector (`relay/`) sees only ciphertext and a pseudonymous routing hash — never URLs, snapshots, screenshots, passwords, or your Amp user ID.
 - Click **Stop lending**, drag the tab out of the green **Amp** group, or close it at any time to disconnect it.
-
 - Each machine pairs with its own key, which you allow in Chrome after comparing a code. New machines and orbs start **Read only**, and Chrome enforces each one's grant, so a machine that skips the plugin's prompts still can't do more than you allowed. Revoke a machine on **Setup and status** at any time.
 
 Approval prompts happen in the plugin, so a machine you let act can call Chrome directly within the extension's tab and permission boundaries. See [Security](#security) for details.

@@ -57,7 +57,9 @@ await shot('3-all-green')
 
 // Reload on chrome://extensions: the lend ends, the key and custom reflector stay, and it reconnects with a new ephemeral session.
 await reloadExtension()
-check('after Reload Amp sees the extension again without re-entering a key', await until(async () => (await api('/status', null)).extension_connected === true))
+// A failed first attempt retries in a few seconds, and a registration the reflector never answers
+// only after 10, so allow for one of each rather than the usual 10 s.
+check('after Reload Amp sees the extension again without re-entering a key', await until(async () => (await api('/status', null)).extension_connected === true, 300))
 check('after Reload nothing is lent', (await api('/status', null)).tabs.length === 0)
 setup = cdp((await openTarget(SETUP)).webSocketDebuggerUrl)
 await showTab(SETUP)

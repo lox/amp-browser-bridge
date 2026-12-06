@@ -533,11 +533,22 @@ async function connect() {
     lastError = DISPLACED_MSG;
     return;
   }
-  const cfg = await ensureConfig();
-  if (seq !== connectSeq) return;
-
-  const root = await BridgeCrypto.deriveRoot(cfg.secret);
-  const netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
+  // Every way of failing before the socket exists tries again soon, as a dropped socket does,
+  // rather than leaving the browser offline until the next alarm.
+  const retry = (error) => {
+    if (seq !== connectSeq) return;
+    lastError = String(error?.message || error);
+    reconnectTimer = setTimeout(() => connect(), 2500 + Math.floor(Math.random() * 2000));
+  };
+  let cfg, netSession;
+  try {
+    cfg = await ensureConfig();
+    if (seq !== connectSeq) return;
+    const root = await BridgeCrypto.deriveRoot(cfg.secret);
+    netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
+  } catch (error) {
+    return retry(error);
+  }
   if (seq !== connectSeq) return;
 
   if (socket) {
@@ -551,8 +562,7 @@ async function connect() {
   try {
     ws = new WebSocket(BridgeCrypto.wsURL(cfg.relay));
   } catch (error) {
-    lastError = String(error?.message || error);
-    return;
+    return retry(error);
   }
   socket = ws;
 

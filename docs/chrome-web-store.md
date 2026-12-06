@@ -78,9 +78,9 @@ To move an existing unpacked install to the store build, see the README's
 - **Description:**
 
 ```text copy Copy Description
-Amp Browser Bridge lets your Amp threads use a tab of your real Chrome, with your logins, whether the thread runs in a cloud orb or on a runner.
+Amp Browser Bridge lets your Amp threads use tabs of your real Chrome, with your logins, whether the thread runs in a cloud orb or on a runner.
 
-You choose the tab. A thread can read it and take screenshots. It can click, type and navigate only after you turn that on for the tab, and Amp asks before each action. When a step needs you, such as a login, 2FA or a payment, the thread hands the tab back, sees nothing while you type, and waits until you click Continue.
+You choose the tabs. A thread can read them and take screenshots. It can click, type and navigate only from machines you allow to act, and Amp asks before each action. When a step needs you, such as a login, 2FA or a payment, the thread hands the tab back, sees nothing while you type, and waits until you click Continue.
 
 A thread can also open pages itself. They open in background tabs, in a green "Amp" tab group, so they never take over the tab you're using.
 
@@ -112,7 +112,7 @@ threads appear. Rerun it after UI changes.
 **Single purpose:**
 
 ```text copy Copy Single Purpose
-Let the user's own Amp threads read and, with the user's permission, operate the browser tab the user lends them, and tabs the threads open themselves in an "Amp" tab group, end-to-end encrypted between the browser and each machine the user pairs.
+Let the user's own Amp threads read and, with the user's permission, operate the browser tabs the user lends them, and tabs the threads open themselves in an "Amp" tab group, end-to-end encrypted between the browser and each machine the user pairs.
 ```
 
 
@@ -121,7 +121,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **debugger**
 
   ```text copy Copy debugger
-  The extension attaches Chrome's debugger only to tabs Amp works in: the tab the user lends from the popup, and tabs an Amp thread opens itself in the background. It detaches when the user stops lending, closes the tab, or clicks Cancel on Chrome's debugging bar. It uses the DevTools protocol to read the page's accessibility tree (Accessibility.getFullAXTree), take screenshots (Page.captureScreenshot), and check what is under a point before a click (DOM.getNodeForLocation, DOM.getBoxModel). Unless the user makes the tab read-only, it dispatches clicks and keystrokes (Input.dispatchMouseEvent, Input.dispatchKeyEvent, Input.insertText) and navigates (Page.navigate), and the Amp app asks the user before each one. Trusted input events and the full accessibility tree are not available through other extension APIs.
+  The extension attaches Chrome's debugger only to tabs Amp works in: tabs the user lends from the popup, and tabs an Amp thread opens itself in the background. It detaches from a tab when the user stops lending it, closes it, or clicks Cancel on Chrome's debugging bar. It uses the DevTools protocol to read the page's accessibility tree (Accessibility.getFullAXTree), take screenshots (Page.captureScreenshot), and check what is under a point before a click (DOM.getNodeForLocation, DOM.getBoxModel). Unless the user makes a tab or a machine read-only, it dispatches clicks and keystrokes (Input.dispatchMouseEvent, Input.dispatchKeyEvent, Input.insertText) and navigates (Page.navigate), and the Amp app asks the user before each one. Trusted input events and the full accessibility tree are not available through other extension APIs.
   ```
 
 - **tabs**
@@ -133,7 +133,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **tabGroups**
 
   ```text copy Copy tabGroups
-  Puts the lent tab, and tabs an Amp thread opens, in a green "Amp" tab group, so the user can see from anywhere in the window which tabs Amp is using. When lending stops it puts the tab back in its earlier group.
+  Puts lent tabs, and tabs an Amp thread opens, in a green "Amp" tab group, so the user can see from anywhere in the window which tabs Amp is using. When lending stops it puts each tab back in its earlier group.
   ```
 
 - **scripting**
