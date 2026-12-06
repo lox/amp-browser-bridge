@@ -721,7 +721,7 @@ async function runCommand(thread, tool, rawArgs, admit) {
 
 /**
  * What a command may do to its tab, an Amp tab any thread may use: what the user's access setting
- * for it allows. The plugin still asks before each action, or once per site.
+ * for it allows. The plugin also asks the user once whether each thread may read, and act.
  */
 async function policyFor(thread, tab, count = false) {
   const rec = Number.isInteger(tab) ? (await getAmpTabs())[tab] : null;
@@ -2547,7 +2547,7 @@ async function lend(tabId, {adopt = null, keep = false} = {}) {
       groupId = await joinAmpGroup(tab, false).catch(() => null);
     }
     const now = Date.now();
-    // Actions start allowed on this site, since the plugin asks before each one. Lending a tab
+    // Actions start allowed on this site, since the plugin asks before a thread first acts. Lending a tab
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
     // Decided on the record as it is now, under its lock, so overlapping requests see each other.

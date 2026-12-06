@@ -182,12 +182,26 @@ async function call(client: BridgeClient, ctx: PluginToolContext, tool: string, 
   return reply.result
 }
 
-// ---- Approval for actions that change the page ----
+// ---- Approval, once per thread ----
+//
+// A person answers once for each thread: whether it may read the Amp tabs, and whether it may also
+// act in them. Chrome still applies each machine's grant and each tab's setting to every command;
+// this is the person's say over which threads use their browser at all.
 
-/** "Allow for this thread" answers, scoped to browser key, thread and site, on every Amp tab. */
-const allowed = new Set<string>()
+/** What a person let each thread do, scoped to browser key and thread, on every Amp tab. */
+const grants = new Map<string, 'read' | 'act'>()
+/** Tools that show a thread what is on a page; the thread's first one asks to read. */
+const READING = new Set(['snapshot', 'screenshot', 'wait_for'])
+const READ = 'Allow reading'
+const READ_ACT = 'Allow reading and acting'
+const ACT = 'Allow acting'
 
 async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
+  const key = `${client.gateId} ${ctx.thread.id}`
+  const granted = grants.get(key)
+  const acting = MUTATING.has(tool) || tool === 'open_tab'
+  // Reading needs no check of its own once the thread may read; the extension refuses what it must.
+  if (!acting && granted) return
   if (tool === 'click') {
     const hasRef = input.ref != null
     const hasXY = input.x != null || input.y != null
@@ -207,12 +221,27 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   if (!extension_connected) throw new Error('The browser extension is not connected to the reflector. Ask the user to open Chrome.')
   if (error) throw new Error(error)
   if (paired === false) throw new Error("Chrome hasn't approved this machine yet. Call browser_status and ask the user to allow it in the extension popup.")
+  type AmpTab = { tab: number; title?: string; url?: string; site: string; domain?: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
+  if (!acting) {
+    const tab: AmpTab | undefined = tabs.find((t: AmpTab) => t.tab === input.tab)
+    if (!tab) throw new Error(`Tab ${input.tab} isn't an Amp tab. browser_status lists the tabs the user lent and the tabs Amp opened; ask the user to lend the page, or open it with browser_open_tab.`)
+    // A machine Chrome keeps read only can't act, so don't offer it.
+    const canAct = !machine || machine.access === 'act'
+    const answer = await ctx.ui.select({
+      title: 'Amp wants to read your browser',
+      message: `Read your Amp tabs, starting with “${(tab.title || 'Untitled').slice(0, 100)}” (${tab.url || tab.site}).${canAct ? '\n\nActing also lets it click, type and navigate there without asking again.' : ''}`,
+      options: canAct ? [READ, READ_ACT, 'Deny'] : [READ, 'Deny'],
+      requireHuman: true,
+    })
+    if (answer === READ || answer === READ_ACT) grants.set(key, answer === READ ? 'read' : 'act')
+    else throw new Error('The user denied this thread access to their browser.')
+    return
+  }
   // The machine's own grant comes before any tab's setting: no tab setting unlocks a read only machine.
   if (machine && machine.access !== 'act') {
     const who = machine.kind === 'orbs' ? 'Orbs' : machine.kind === 'legacy' ? 'Old shared setup key' : `“${machine.name}”`
     throw new Error(`Chrome lets this machine read Amp tabs but not change them. Ask the user to choose Can act for ${who} under Machines in the extension popup.`)
   }
-  type AmpTab = { tab: number; site: string; domain?: string; access: 'read' | 'site' | 'any'; opened_by_amp: boolean }
   let tab: AmpTab | undefined
   if (tool === 'open_tab') {
     if (!can_open_tabs) throw new Error('The user has not let Amp open tabs. Ask them to turn on "Let Amp open tabs" in the extension popup, or to lend a tab.')
@@ -253,10 +282,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     // A value the prompt hid stays hidden in the result, even if the field stops being a password.
     if (tool === 'fill' && d?.secret) input.secret = true
   }
-  // An allowance covers one browser key and one thread on one site, in every Amp tab.
-  const site = url ? url.origin : new URL(d!.url).origin
-  const key = `${client.gateId} ${ctx.thread.id} ${site}`
-  if (allowed.has(key)) return
+  if (granted === 'act') return
   let what: string
   if (url) {
     what =
@@ -289,12 +315,12 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   }
   const answer = await ctx.ui.select({
     title: `Amp wants to ${tool} in your browser`,
-    message: what,
-    options: ['Allow once', `Allow on ${site} for this thread`, 'Deny'],
+    message: `${what}\n\nAllowing lets this thread act in every Amp tab without asking again.`,
+    options: [ACT, 'Deny'],
     requireHuman: true,
   })
-  if (answer?.startsWith('Allow on ')) allowed.add(key)
-  else if (answer !== 'Allow once') throw new Error('The user denied this browser action.')
+  if (answer === ACT) grants.set(key, 'act')
+  else throw new Error('The user denied this browser action.')
 }
 
 // ---- Bot challenges ----
@@ -318,7 +344,7 @@ export function challengeAdvice(c: Challenge): string {
 
 const ref = { type: 'string', description: 'Element ref such as e12 from the latest browser_snapshot of the same tab.' }
 const tab = { type: 'number', description: 'The Amp tab to use: an id from browser_status (tabs the user lent and tabs Amp opened) or from browser_open_tab.' }
-/** Tools that change the page: the extension refuses them on a read only tab, and the user approves each. */
+/** Tools that change the page: the extension refuses them on a read only tab, and the user lets each thread act. */
 const MUTATING = new Set(['click', 'type', 'fill', 'press', 'select', 'navigate'])
 const tools: { name: string; title: string; description: string; properties?: Record<string, object>; required?: string[]; defer?: boolean }[] = [
   // The only tool in every thread's tool list, so a thread knows what "I lent you a tab" means
@@ -330,7 +356,7 @@ const tools: { name: string; title: string; description: string; properties?: Re
   { name: 'screenshot', title: 'Screenshot', description: "JPEG of a tab's viewport, plus its CSS pixel dimensions for coordinate clicks.", properties: { tab }, required: ['tab'] },
   { name: 'wait_for', title: 'Wait for page', description: 'Wait until the page shows text, its URL contains url, or an element with role (and name) appears; all given conditions must hold. Fails after timeout_ms. Read the page again afterwards.', properties: { text: { type: 'string', description: 'Text on the page; case-insensitive.' }, url: { type: 'string', description: 'A substring of the URL.' }, role: { type: 'string', description: 'A role as browser_snapshot shows it, such as button or heading.' }, name: { type: 'string', description: "Part of the element's name; needs role." }, timeout_ms: { type: 'number', description: 'Default 10000, at most 20000.' }, tab }, required: ['tab'] },
   { name: 'scroll', title: 'Scroll', description: 'Scroll the page by delta_y pixels (negative scrolls up).', properties: { delta_y: { type: 'number' }, tab }, required: ['delta_y', 'tab'] },
-  { name: 'click', title: 'Click', description: 'Click an element by ref (preferred, from browser_snapshot), or at viewport CSS coordinates x and y (from browser_screenshot, for canvas or unlabelled UI). The user approves each action unless they allowed this thread.', properties: { ref, x: { type: 'number', description: 'Horizontal CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, y: { type: 'number', description: 'Vertical CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, tab }, required: ['tab'] },
+  { name: 'click', title: 'Click', description: 'Click an element by ref (preferred, from browser_snapshot), or at viewport CSS coordinates x and y (from browser_screenshot, for canvas or unlabelled UI). Needs the user\'s approval, which they give once for each thread.', properties: { ref, x: { type: 'number', description: 'Horizontal CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, y: { type: 'number', description: 'Vertical CSS viewport pixel coordinate from browser_screenshot (omit ref).' }, tab }, required: ['tab'] },
   { name: 'type', title: 'Type', description: "Replace a field's contents by ref; submit presses Enter afterwards. Needs the user's approval. Use browser_fill for passwords and one-time codes.", properties: { ref, text: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'text', 'tab'] },
   { name: 'fill', title: 'Fill field', description: "Like browser_type, but on password and one-time-code fields the value is hidden in the approval prompt and the result. Only enter credentials the user gave you; otherwise hand off. Needs the user's approval.", properties: { ref, value: { type: 'string' }, submit: { type: 'boolean' }, tab }, required: ['ref', 'value', 'tab'] },
   { name: 'press', title: 'Press key', description: "Press a key such as Enter, Escape, Tab or ArrowDown, optionally with Shift+, Control+, Alt+ or Meta+. With ref it focuses that element first; without, the key goes to whatever has focus. Needs the user's approval.", properties: { key: { type: 'string' }, ref, tab }, required: ['key', 'tab'] },
@@ -379,7 +405,7 @@ export default async function (amp: PluginAPI) {
         if (t.name === 'status') return status(ctx, input.address)
         const client = clientFor()
         if (t.name === 'handoff') return handoff(client, ctx, String(input.message ?? ''), input.tab)
-        if (MUTATING.has(t.name) || t.name === 'open_tab') await approve(amp, client, ctx, t.name, input)
+        if (MUTATING.has(t.name) || t.name === 'open_tab' || READING.has(t.name)) await approve(amp, client, ctx, t.name, input)
         if (ctx.signal.aborted) throw new Error('Cancelled.')
         const result = await call(client, ctx, t.name, input)
         if (t.name === 'screenshot') {

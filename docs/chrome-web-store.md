@@ -80,7 +80,7 @@ To move an existing unpacked install to the store build, see the README's
 ```text copy Copy Description
 Amp Browser Bridge lets your Amp threads use tabs of your real Chrome, with your logins, whether the thread runs in a cloud orb or on a runner.
 
-You choose the tabs. A thread can read them and take screenshots. It can click, type and navigate only from machines you allow to act, and Amp asks before each action. When a step needs you, such as a login, 2FA or a payment, the thread hands the tab back, sees nothing while you type, and waits until you click Continue.
+You choose the tabs. A thread can read them and take screenshots. It can click, type and navigate only from machines you allow to act, and Amp asks you before each thread first reads or acts. When a step needs you, such as a login, 2FA or a payment, the thread hands the tab back, sees nothing while you type, and waits until you click Continue.
 
 A thread can also open pages itself. They open in background tabs, in a green "Amp" tab group, so they never take over the tab you're using.
 
