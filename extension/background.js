@@ -526,18 +526,35 @@ async function routeRequest(req, who, cfg) {
 
 const DISPLACED_MSG = "Another browser connected with this browser's address. Click Reconnect to take over.";
 
+/** The one pending reconnect: scheduling another replaces it, so a stale timer never closes a newer socket. */
+function reconnectIn(ms) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => connect(), ms);
+}
+
 async function connect() {
   const seq = ++connectSeq;
   clearTimeout(reconnectTimer);
-  if (await session.get("displaced")) {
-    lastError = DISPLACED_MSG;
-    return;
+  // Every way of failing before the socket exists tries again soon, as a dropped socket does,
+  // rather than leaving the browser offline until the next alarm.
+  const retry = (error) => {
+    if (seq !== connectSeq) return;
+    lastError = String(error?.message || error);
+    reconnectIn(2500 + Math.floor(Math.random() * 2000));
+  };
+  let cfg, netSession;
+  try {
+    if (await session.get("displaced")) {
+      lastError = DISPLACED_MSG;
+      return;
+    }
+    cfg = await ensureConfig();
+    if (seq !== connectSeq) return;
+    const root = await BridgeCrypto.deriveRoot(cfg.secret);
+    netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
+  } catch (error) {
+    return retry(error);
   }
-  const cfg = await ensureConfig();
-  if (seq !== connectSeq) return;
-
-  const root = await BridgeCrypto.deriveRoot(cfg.secret);
-  const netSession = await BridgeCrypto.createSession(root, cfg.identity, cfg.reg);
   if (seq !== connectSeq) return;
 
   if (socket) {
@@ -551,8 +568,7 @@ async function connect() {
   try {
     ws = new WebSocket(BridgeCrypto.wsURL(cfg.relay));
   } catch (error) {
-    lastError = String(error?.message || error);
-    return;
+    return retry(error);
   }
   socket = ws;
 
@@ -625,11 +641,11 @@ async function connect() {
     }
     if (event.code === 1008) {
       lastError = `The reflector rejected registration (${event.reason || "invalid handshake"}).`;
-      reconnectTimer = setTimeout(() => connect(), 10_000);
+      reconnectIn(10_000);
       return;
     }
     lastError = `Cannot reach reflector at ${cfg.relay}; retrying.`;
-    reconnectTimer = setTimeout(() => connect(), 2500 + Math.floor(Math.random() * 2000));
+    reconnectIn(2500 + Math.floor(Math.random() * 2000));
   };
 }
 

@@ -2,7 +2,7 @@
 // 1. An unpaired machine with no BROWSER_BRIDGE_KEY fails with actionable instructions (pair with the
 //    browser address, or the orbs key through `manage_amp`), writing nothing to ~/.amp-browser-bridge.
 // 2. Multiple orb processes sharing the orbs key in `BROWSER_BRIDGE_KEY` work without `amp` on PATH, without
-//    port-binding races, and coordinate via Chrome's 10-minute tab lease.
+//    port-binding races.
 // 3. Restarting Chrome's service worker mid-handoff rotates its ephemeral P-256 ECDH key (HTTP 409
 //    banner refresh on polls) while keeping the handoff alive until the user clicks Continue.
 // 4. A new orbs key in Chrome revokes the old one, clears site allowances so approvals do
