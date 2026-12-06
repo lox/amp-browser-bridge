@@ -34,10 +34,10 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
 }
 
 const pageDir = join(import.meta.dir, 'page')
-// Real code editors for editors.html: CodeMirror 6 bundled here, the others as their packages ship.
+// Real code editors for editors.html: CodeMirror 6 bundled here, CodeMirror 5 as its package ships.
 const cm6 = await Bun.build({ entrypoints: [join(pageDir, 'cm6.ts')] })
 if (!cm6.success) throw new AggregateError(cm6.logs, 'could not bundle CodeMirror 6')
-const vendor = new Set(['codemirror5', 'monaco-editor', 'ace-builds'])
+const vendor = new Set(['codemirror5'])
 const page = Bun.serve({
   hostname: '127.0.0.1',
   port: 8765,

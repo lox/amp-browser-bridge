@@ -12,12 +12,9 @@
   },
   "devDependencies": {
     "@ampcode/plugin": "latest",
-    "@codemirror/lang-json": "^6.0.2",
     "@types/bun": "latest",
-    "ace-builds": "^1.45.2",
     "codemirror": "6",
     "codemirror5": "npm:codemirror@5",
-    "monaco-editor": "^0.58.0",
     "typescript": "^5.9.0"
   }
 }

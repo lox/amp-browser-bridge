@@ -10,26 +10,15 @@
 <textarea id="cm5">{"cm5": "original"}</textarea>
 <h2>CodeMirror 6</h2>
 <div id="cm6" class="ed"></div>
-<h2>Monaco</h2>
-<div id="monaco" class="ed"></div>
-<h2>Ace</h2>
-<div id="ace" class="ed"></div>
+<h2>CodeMirror 5 that ignores pastes</h2>
+<textarea id="cm5b">{"stuck": "original"}</textarea>
 <script src="/vendor/codemirror5/lib/codemirror.js"></script>
 <script>
   const cm5 = CodeMirror.fromTextArea(document.getElementById('cm5'), {lineNumbers: true, screenReaderLabel: 'CM5 policy'})
   editors.cm5 = () => cm5.getValue()
+  // Stands in for an editor that cancels a paste without applying it, as Monaco 0.58 does.
+  const stuck = CodeMirror.fromTextArea(document.getElementById('cm5b'), {lineNumbers: true, screenReaderLabel: 'Stuck policy'})
+  stuck.getWrapperElement().addEventListener('paste', (e) => { e.preventDefault(); e.stopPropagation() }, true)
+  editors.stuck = () => stuck.getValue()
 </script>
 <script src="/cm6.js"></script>
-<script src="/vendor/ace-builds/src-min-noconflict/ace.js"></script>
-<script>
-  const aceEditor = ace.edit('ace', {value: '{"ace": "original"}'})
-  editors.ace = () => aceEditor.getValue()
-</script>
-<script src="/vendor/monaco-editor/min/vs/loader.js"></script>
-<script>
-  require.config({paths: {vs: '/vendor/monaco-editor/min/vs'}})
-  require(['vs/editor/editor.main'], () => {
-    const m = monaco.editor.create(document.getElementById('monaco'), {value: '{"monaco": "original"}', language: 'json', ariaLabel: 'Monaco policy', minimap: {enabled: false}})
-    editors.monaco = () => m.getValue()
-  })
-</script>
