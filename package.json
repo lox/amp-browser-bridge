@@ -13,6 +13,8 @@
   "devDependencies": {
     "@ampcode/plugin": "latest",
     "@types/bun": "latest",
+    "codemirror": "6",
+    "codemirror5": "npm:codemirror@5",
     "typescript": "^5.9.0"
   }
 }

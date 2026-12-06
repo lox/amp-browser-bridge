@@ -34,6 +34,10 @@ if (process.platform === 'linux' && !process.env.DISPLAY) {
 }
 
 const pageDir = join(import.meta.dir, 'page')
+// Real code editors for editors.html: CodeMirror 6 bundled here, CodeMirror 5 as its package ships.
+const cm6 = await Bun.build({ entrypoints: [join(pageDir, 'cm6.ts')] })
+if (!cm6.success) throw new AggregateError(cm6.logs, 'could not bundle CodeMirror 6')
+const vendor = new Set(['codemirror5'])
 const page = Bun.serve({
   hostname: '127.0.0.1',
   port: 8765,
@@ -42,7 +46,10 @@ const page = Bun.serve({
     if (path === '/to-store') return Response.redirect('https://chromewebstore.google.com/', 302)
     if (path === '/no-content') return new Response(null, { status: 204 })
     if (path === '/download') return new Response('a file', { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="bridge-test.txt"' } })
-    const file = Bun.file(join(pageDir, path === '/' ? 'index.html' : path))
+    if (path === '/cm6.js') return new Response(cm6.outputs[0])
+    const [, top, pkg] = path.split('/')
+    const file = top === 'vendor' && vendor.has(pkg) && !path.includes('..') ? Bun.file(join(root, 'node_modules', path.slice('/vendor/'.length)))
+      : Bun.file(join(pageDir, path === '/' ? 'index.html' : path))
     return file.exists().then((ok) => (ok ? new Response(file) : new Response('not found', { status: 404 })))
   },
 })

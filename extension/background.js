@@ -1602,7 +1602,7 @@ async function candidatePoints(target, node, view) {
  * naming the covering element so the agent knows what is in the way. Only mouse clicks need the
  * additional label-listener guard; other callers focus or update the resolved control directly.
  */
-async function uncovered(target, backendNodeId, ref, forClick = false) {
+async function uncovered(target, backendNodeId, ref, forClick = false, editor = false) {
   let blocker = "";
   // A frame in another process measures from its own corner, where its <iframe> is in the page
   // around it; that <iframe> must be on top there too, or the input lands on whatever covers it.
@@ -1657,7 +1657,7 @@ async function uncovered(target, backendNodeId, ref, forClick = false) {
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-      let ok = await isolated(target, backendNodeId, primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      let ok = await isolated(target, backendNodeId, editor ? hitInEditor : primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
       // Native input hits don't redirect activation through a label's potentially different ancestors.
       if (forClick && ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
@@ -2024,10 +2024,74 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
   return hasXY ? {clicked_at: {x: Math.round(x), y: Math.round(y)}} : {clicked: ref};
 }
 
+/** Whether typing into a node changes it: an enabled, writable text field, contenteditable, or EditContext. */
+function acceptsText() {
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
+    const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"];
+    return !this.disabled && !this.readOnly && !(this instanceof HTMLInputElement && NOT_TEXT.includes(this.type));
+  }
+  return this.isContentEditable || !!this.editContext;
+}
+
+/**
+ * Code editors (CodeMirror 5, Monaco, Ace) take keys through an input of their own that they hide,
+ * clipped to almost nothing or transparent, and draw the text over it. Returns the box around such
+ * an input, the editor a person sees and clicks, or 0 for an ordinary field.
+ */
+async function editorBox(target, backendNodeId) {
+  const objectGroup = `editor:${crypto.randomUUID()}`;
+  try {
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId: await world(target), objectGroup});
+    const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, objectGroup, functionDeclaration: function () {
+      // Their input is a textarea, contenteditable or EditContext, never an <input>: a transparent
+      // <input> is an ordinary field drawn some other way, such as one-time-code slots.
+      if (this instanceof HTMLInputElement) return null;
+      let {left, top, right, bottom} = this.getBoundingClientRect();
+      for (let n = this.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        const b = n.getBoundingClientRect();
+        if (b.width >= 40 && b.height >= 12) {
+          const hidden = getComputedStyle(this).opacity === "0" || right - left < 4 || bottom - top < 4;
+          return hidden ? n : null;
+        }
+        if (getComputedStyle(n).overflow !== "visible") {
+          left = Math.max(left, b.left), top = Math.max(top, b.top), right = Math.min(right, b.right), bottom = Math.min(bottom, b.bottom);
+        }
+      }
+      return null;
+    }.toString()});
+    if (!result.objectId) return 0;
+    return (await cdp(target, "DOM.describeNode", {objectId: result.objectId})).node.backendNodeId;
+  } finally {
+    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
+  }
+}
+
+/** An editor box's text, ignoring whitespace, which editors redraw. */
+function editorText() {
+  return this.textContent.replace(/\s+/g, "");
+}
+
+/** Whether a point's hit is inside an editor's box, and not on a dialog or another control in it. */
+function hitInEditor(h) {
+  const OTHER = "dialog, [role='dialog'], [role='alertdialog'], [aria-modal='true'], a[href], button, input, select, [role='button'], [role='link'], [role='menu'], [role='listbox']";
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n === this) return true;
+    if (n.matches?.(OTHER)) return false;
+  }
+  return false;
+}
+
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
 async function replaceText(target, lend, ref, text, effects) {
   const {backendNodeId, at} = await resolveRef(target, lend, ref);
-  await uncovered(at, backendNodeId, ref);
+  // A code editor's hidden input sits under the text the editor draws: then the editor must be on
+  // top, which also refuses a dialog over it or inside it.
+  const box = await editorBox(at, backendNodeId);
+  await uncovered(at, box || backendNodeId, ref, false, !!box);
+  const before = box && await isolated(at, box, editorText);
+  if (!await isolated(at, backendNodeId, acceptsText)) {
+    throw new Error(`${ref} doesn't take typing (it is read only, disabled or not a text field), so nothing was typed. Take a new snapshot and use its textbox.`);
+  }
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
@@ -2036,7 +2100,7 @@ async function replaceText(target, lend, ref, text, effects) {
   const focused = await isolated(at, backendNodeId, function () {
     this.focus();
     if (typeof this.select === "function") this.select();
-    else {
+    else if (this.isContentEditable) {
       const range = document.createRange();
       range.selectNodeContents(this);
       getSelection().removeAllRanges();
@@ -2047,15 +2111,54 @@ async function replaceText(target, lend, ref, text, effects) {
     return active === this;
   });
   if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
-  await cdp(target, "Input.insertText", {text});
+  // The editor holds its text itself, so selecting its input selects nothing: select all as a
+  // person does, with the keys the editor's own keymap reads on this platform.
+  if (box) {
+    const mac = (await chrome.runtime.getPlatformInfo()).os === "mac";
+    await sendKey(target, {key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: mac ? MODIFIERS.Meta : MODIFIERS.Control, commands: ["selectAll"]});
+    if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
+  }
+  // Editors indent typed lines and close brackets as they go, but take pasted text as it is: so
+  // paste into one, and type only if nothing on the page handled the paste. Clearing one is Delete.
+  if (box && !text) await sendKey(target, parseKey("Delete"));
+  const pasted = box && (!text || await isolated(at, backendNodeId, function (text) {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    return !this.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true, composed: true}));
+  }, {value: text}));
+  if (!pasted) {
+    // The page could move focus in a paste handler without taking the paste.
+    if (box && !await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
+    await cdp(target, "Input.insertText", {text});
+  }
   // The page could still move focus between the check and the insert; then the outcome is unknown.
   if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
+  // An editor can drop input it doesn't understand: say so rather than report success. Its text
+  // must change and end with the new last line. Some draw on the next frame.
+  if (box) {
+    // It may already have held the text, which then shows unchanged.
+    const last = text.split("\n").map((l) => l.replace(/\s+/g, "")).filter(Boolean).at(-1)?.slice(-40) ?? "";
+    const held = text.replace(/\s+/g, "") ? before.includes(text.replace(/\s+/g, "")) : !before;
+    let shown = false;
+    for (let i = 0; i < 15 && !shown; i++) {
+      if (i) await sleep(100);
+      const now = await isolated(at, box, editorText);
+      shown = (now !== before || held) && now.includes(last);
+    }
+    if (!shown) throw new Error(`The editor at ${ref} doesn't show the new text; it may have ignored it. Take a screenshot to check.`);
+  }
   return {backendNodeId, at};
 }
 
+/** Presses Enter to submit, only while the field just typed into still has focus. */
+async function submitFrom(target, at, backendNodeId, ref) {
+  if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} after typing, so Enter wasn't pressed; check the page.`);
+  await sendKey(target, parseKey("Enter"));
+}
+
 async function type(target, lend, ref, text, submit, effects) {
-  await replaceText(target, lend, ref, text, effects);
-  if (submit) await sendKey(target, parseKey("Enter"));
+  const {backendNodeId, at} = await replaceText(target, lend, ref, text, effects);
+  if (submit) await submitFrom(target, at, backendNodeId, ref);
   return {typed: ref, submitted: submit};
 }
 
@@ -2069,7 +2172,7 @@ async function fill(target, lend, ref, value, submit, approvedSecret, effects) {
   const {backendNodeId, at} = await replaceText(target, lend, ref, value, effects);
   const secret = before || await isolated(at, backendNodeId, isSecret);
   // Enter last: a submit can navigate, and then the field is gone.
-  if (submit) await sendKey(target, parseKey("Enter"));
+  if (submit) await submitFrom(target, at, backendNodeId, ref);
   return {filled: ref, value: secret ? `(hidden: ${[...value].length} characters)` : value.slice(0, 80), submitted: submit};
 }
 
