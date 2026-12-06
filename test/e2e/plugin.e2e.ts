@@ -1,5 +1,5 @@
 // Runs the real plugin against the blind reflector: tool registration, approval dialogs, per-site
-// allowances, screenshot inline fallback, and handoff polling and cancelling.
+// thread approvals, screenshot inline fallback, and handoff polling and cancelling.
 import { PAGE, cdp, check, done, evaluate, message, pageTarget, pair, readOrbsKey, showTab, trustedClick, until, wakeWorker } from './lib'
 
 const { send: sw } = await wakeWorker()
@@ -23,7 +23,8 @@ await plugin({
   },
 } as any)
 const dialogs: any[] = []
-let answer = 'Allow once'
+const READ = 'Allow this thread to read', READ_ACT = 'Allow this thread to read and act', ACT = 'Allow this thread to act'
+let answer = READ
 const ctx = (thread = 'T-00000000-0000-0000-0000-0000000000c1') => ({ thread: { id: thread }, signal: new AbortController().signal, ui: { select: async (o: any) => (dialogs.push(o), answer) }, logger: { log() {} } })
 // Every page tool names its Amp tab; tests that pass another tab override it.
 const run = async (name: string, input: any = {}, c: any = ctx()) => { try { return { ok: await tools.get(name).execute(['browser_status', 'browser_open_tab'].includes(name) ? input : { tab: tabId, ...input }, c) } } catch (e: any) { return { err: e.message as string } } }
@@ -52,31 +53,42 @@ await access('read')
 
 const status = JSON.parse((await run('browser_status')).ok)
 check('status: connected, one Amp tab, read only', status.extension_connected && status.tabs?.length === 1 && status.tabs[0].tab === tabId && status.tabs[0].access === 'read' && status.can_open_tabs === false, status)
+answer = 'Deny'
+const unread = await run('browser_snapshot')
+check('deny: a thread the user turns away reads nothing', /denied/.test(unread.err ?? '') && !unread.ok, unread)
+check('the first read asks, naming the tab, offering read or read and act, and requires a human', dialogs.length === 1 && /tab \d+: “Bridge test page” on http:\/\/127.0.0.1:8765\//.test(dialogs[0]?.message) && dialogs[0]?.options?.join('|') === `${READ}|${READ_ACT}|Deny` && dialogs[0]?.requireHuman === true, dialogs[0])
+answer = READ
 const snap = await snapshot()
 check('snapshot text has title, url and outline', snap.startsWith(`Bridge test page\n${PAGE}/`) && ref(/button "Press me"/, snap), snap)
+await snapshot()
+await run('browser_screenshot')
+check('after allowing reading, reads ask nothing more', dialogs.length === 2, dialogs.length)
 const ro = await run('browser_click', { ref: ref(/button "Press me"/, snap) })
-check('read only: refused before asking the user', /read only/.test(ro.err ?? '') && dialogs.length === 0, ro)
+check('read only: refused before asking the user', /read only/.test(ro.err ?? '') && dialogs.length === 2, ro)
 
 await access('site')
 answer = 'Deny'
 const denied = await run('browser_click', { ref: ref(/button "Press me"/, snap) })
 check('deny: tool fails and nothing is clicked', /denied/.test(denied.err ?? '') && !(await snapshot()).includes('Clicked!'), denied)
-check('dialog names the element and requires a human', /button “Press me” on http:\/\/127.0.0.1:8765\//.test(dialogs[0]?.message) && dialogs[0]?.requireHuman === true, dialogs[0])
-answer = 'Allow once'
-check('allow once: click lands', (await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })).ok && (await snapshot()).includes('"Clicked!"'))
-answer = `Allow on ${PAGE} for this thread`
+check('the first action asks to act, naming the element, and requires a human', /button “Press me” on http:\/\/127.0.0.1:8765\//.test(dialogs[2]?.message) && dialogs[2]?.options?.join('|') === `${ACT}|Deny` && dialogs[2]?.requireHuman === true, dialogs[2])
+answer = ACT
+check('allow: click lands', (await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })).ok && (await snapshot()).includes('"Clicked!"'))
 const before = dialogs.length
 await run('browser_type', { ref: ref(/textbox "Search"/, await snapshot()), text: 'from plugin', submit: true })
-check('type dialog quotes the text', /from plugin/.test(dialogs.at(-1).message) && /press Enter/.test(dialogs.at(-1).message))
 await run('browser_type', { ref: ref(/textbox "Search"/, await snapshot()), text: 'again' })
-check('allow for this thread: no second dialog', dialogs.length === before + 1, dialogs.length - before)
+check('once the thread may act, later actions ask nothing', dialogs.length === before, dialogs.length - before)
+check('and they land', (await evaluate(cdp((await pageTarget()).webSocketDebuggerUrl), `document.getElementById('q').value`)) === 'again')
 {
   const c2 = ctx('T-00000000-0000-0000-0000-0000000000c2')
   const n = dialogs.length
-  await run('browser_type', { ref: ref(/textbox "Search"/, (await run('browser_snapshot', {}, c2)).ok as string), text: 'c2' }, c2)
-  check('another thread shares the tab but asks for itself', dialogs.length === n + 1, dialogs.length - n)
+  answer = 'Deny'
+  const unread2 = await run('browser_snapshot', {}, c2)
+  check('another thread shares the tab but asks for itself', /denied/.test(unread2.err ?? '') && dialogs.length === n + 1, unread2)
+  answer = READ_ACT
+  const typed = await run('browser_type', { ref: ref(/textbox "Search"/, (await run('browser_snapshot', {}, c2)).ok as string), text: 'c2' }, c2)
+  check('read and act covers its later actions', !!typed.ok && dialogs.length === n + 2, { typed, asked: dialogs.length - n })
 }
-// The allowance covers every Amp tab on that site, including one Amp opens.
+// Acting covers every Amp tab and every site, including a tab Amp opens; Chrome still applies each tab's setting.
 {
   await message({ action: 'openTabs', enabled: true })
   const n = dialogs.length
@@ -84,7 +96,7 @@ check('allow for this thread: no second dialog', dialogs.length === before + 1, 
   const s = JSON.parse((await run('browser_status')).ok)
   check('status lists the opened tab next to the lent one', s.tabs.length === 2 && s.tabs.some((t: any) => t.tab === opened && t.opened_by_amp) && s.can_open_tabs === true, s)
   await run('browser_navigate', { tab: opened, url: `${PAGE}/` })
-  check('an allowance on a site covers every Amp tab on it, with no new dialog', Number.isInteger(opened) && dialogs.length === n, dialogs.length - n)
+  check('acting covers a tab Amp opened, with no new dialog', Number.isInteger(opened) && dialogs.length === n, dialogs.length - n)
   check('the thread may close a tab Amp opened', /closed/.test((await run('browser_close_tab', { tab: opened })).ok ?? ''))
   check('but not one the user lent', /only they can stop lending/.test((await run('browser_close_tab')).err ?? ''))
   await message({ action: 'openTabs', enabled: false })
@@ -105,7 +117,7 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
   const noCrop = await run('browser_click', { x: cx, y: cy }, c3())
   check('coordinate click fails closed without prompting when crop upload fails', /visual preview/.test(noCrop.err ?? '') && dialogs.length === beforeFail, noCrop)
   uploadCrop = true
-  answer = 'Allow once'
+  answer = ACT
   // Fractional coordinate near the left edge canonicalizes to the integer coordinate for both hit-testing and dispatch.
   const edgeX = Math.ceil(box.left) - 0.3
   const clickedPad = await run('browser_click', { x: edgeX, y: cy }, c3())
@@ -114,13 +126,13 @@ check('screenshot falls back to inline base64 when upload fails and reports CSS 
   check('coordinate click canonicalizes fractional coordinates, prompts with hit element and crop image, then clicks canvas', !!clickedPad.ok && /Click <canvas#pad> at \(\d+, \d+\) on http:\/\/127\.0\.0\.1:8765\/\.[\s\S]*!\[Click target\]\(https:\/\/ampcode\.com\/user-content\/attachments\/test-crop\.jpg\)/.test(dialogs.at(-1)?.message ?? '') && (cropCopy?.length ?? 0) > 500 && ((await run('browser_snapshot', {}, c3())).ok ?? '').includes('Canvas '), { clickedPad, msg: dialogs.at(-1)?.message })
   // If an overlay covers the spot while the user is answering the prompt, execution refuses.
   const swapCtx = {
-    thread: { id: 'T-00000000-0000-0000-0000-0000000000c3' },
+    thread: { id: 'T-00000000-0000-0000-0000-0000000000c4' },
     signal: new AbortController().signal,
     ui: {
       select: async (o: any) => {
         dialogs.push(o)
         await page('Runtime.evaluate', { expression: 'document.getElementById("overlay").style.display = "block"' })
-        return 'Allow once'
+        return ACT
       },
     },
     logger: { log() {} },
@@ -156,7 +168,7 @@ await Bun.sleep(500)
 const cardLeft = (await page('Runtime.evaluate', { expression: '!!document.getElementById("__amp_handoff")', returnByValue: true })).result.value
 check('aborted handoff tool cancels and removes the card', cr.err && cardLeft === false, { cr, cardLeft })
 
-// "Allow on <site> for this thread" doesn't carry over to another site.
+// Chrome keeps a site-limited tab on its site, whatever the thread may do.
 {
   const n = dialogs.length
   const off = await run('browser_navigate', { url: 'http://localhost:8765/' })
@@ -165,14 +177,19 @@ check('aborted handoff tool cancels and removes the card', cr.err && cardLeft ==
   check('navigating off a site-limited tab is refused before the user is asked', /limited to http:\/\/127.0.0.1:8765/.test(off.err ?? '') && dialogs.length === n, off)
 }
 await access('any')
-answer = 'Allow once'
+{
+  const c5 = ctx('T-00000000-0000-0000-0000-0000000000c5')
+  answer = 'Deny'
+  const n = dialogs.length
+  const asked = await run('browser_navigate', { url: 'http://localhost:8765/' }, c5)
+  check('navigate dialog shows the normalised URL and site', /denied/.test(asked.err ?? '') && dialogs.length === n + 1 && /http:\/\/localhost:8765\/ \(site \*\*http:\/\/localhost:8765\*\*\)/.test(dialogs.at(-1)?.message ?? ''), dialogs.at(-1)?.message)
+}
 const n0 = dialogs.length
-await run('browser_navigate', { url: 'http://localhost:8765/' })
-check('navigate dialog shows the normalised URL and site', /http:\/\/localhost:8765\/ \(site \*\*http:\/\/localhost:8765\*\*\)/.test(dialogs.at(-1)?.message ?? ''), dialogs.at(-1)?.message)
+const moved = await run('browser_navigate', { url: 'http://localhost:8765/' })
 await Bun.sleep(500)
 await lend(tabId)
 await access('site')
-await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })
-check('allowance on one site does not cover another', dialogs.length === n0 + 2, dialogs.length - n0)
+const there = await run('browser_click', { ref: ref(/button "Press me"/, await snapshot()) })
+check('a thread that may act goes to and acts on another site without asking again', !!moved.ok && !!there.ok && dialogs.length === n0, { moved, there, asked: dialogs.length - n0 })
 await message({ action: 'stop', tabId })
 done()

@@ -5,7 +5,7 @@
 //    port-binding races.
 // 3. Restarting Chrome's service worker mid-handoff rotates its ephemeral P-256 ECDH key (HTTP 409
 //    banner refresh on polls) while keeping the handoff alive until the user clicks Continue.
-// 4. A new orbs key in Chrome revokes the old one, clears site allowances so approvals do
+// 4. A new orbs key in Chrome revokes the old one, clears thread approvals so they do
 //    not carry across browser identities, and keeps a displaced browser displaced across worker restarts.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -39,14 +39,15 @@ const tools = new Map<string, any>()
 await plugin({ registerTool: (t: any) => tools.set(t.name, t), logger: { log() {} }, onDispose() {}, attachments: { upload: async () => ({ url: 'https://ampcode.com/fake.jpg' }) } } as any)
 
 let approvals = 0
-const makeCtx = (thread: string, allowForThread = false) => ({
+// Allows whatever the prompt offers first: reading, or acting.
+const makeCtx = (thread: string) => ({
   thread: { id: thread },
   signal: new AbortController().signal,
   logger: { log() {} },
   ui: {
     select: async (opts: any) => {
       approvals++
-      return allowForThread ? opts.options.find((o: string) => o.startsWith('Allow on ')) : 'Allow once'
+      return opts.options[0]
     },
   },
 })
@@ -87,10 +88,11 @@ check('BROWSER_BRIDGE_KEY works on a runner without amp on PATH', JSON.parse(fir
 const snap = (await run('browser_snapshot', {}, makeCtx(A))).ok as string
 check('Runner A reads the page', snap?.includes('Bridge test page'), snap)
 const btnRef = snap.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
-await run('browser_click', { ref: btnRef }, makeCtx(A, true))
-check('site allowance recorded for initial browser key', approvals === 1)
-await run('browser_click', { ref: btnRef }, makeCtx(A, true))
-check('repeat click under same browser key skips prompt', approvals === 1)
+check('reading asks once', approvals === 1, approvals)
+await run('browser_click', { ref: btnRef }, makeCtx(A))
+check('the first click asks to act', approvals === 2, approvals)
+await run('browser_click', { ref: btnRef }, makeCtx(A))
+check('repeat click under same browser key skips prompt', approvals === 2, approvals)
 
 const blocked = await run('browser_snapshot', {}, makeCtx(B))
 check('Runner B shares the lent tab', !!blocked.ok, blocked)
@@ -140,11 +142,12 @@ check('old orbs key can no longer read Chrome after a new key, and is told to co
 check('nor run page tools', /new key/.test((await run('browser_snapshot', {}, makeCtx(A))).err ?? ''))
 
 process.env.BROWSER_BRIDGE_KEY = rotatedKey
+const asked = approvals
 const snap2 = (await run('browser_snapshot', {}, makeCtx(A))).ok as string
 check('updated BROWSER_BRIDGE_KEY reads the page again', snap2?.includes('Bridge test page'))
 const btnRef2 = snap2.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
 await run('browser_click', { ref: btnRef2 }, makeCtx(A))
-check('changing BROWSER_BRIDGE_KEY asks for human approval again', approvals === 2, approvals)
+check('changing BROWSER_BRIDGE_KEY asks for human approval again, to read and to act', approvals === asked + 2, approvals - asked)
 
 process.env.PATH = savedPath
 await message({ action: 'stop', tabId })

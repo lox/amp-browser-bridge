@@ -32,7 +32,9 @@ const plugin = (await import('../../plugin/index')).default
 const tools = new Map<string, any>()
 await plugin({ registerTool: (t: any) => tools.set(t.name, t), logger: { log() {} }, onDispose() {}, attachments: { upload: async () => ({ url: 'https://ampcode.com/x.jpg' }) } } as any)
 let prompts = 0
-const ctx = { thread: { id: T }, signal: new AbortController().signal, logger: { log() {} }, ui: { select: async () => (prompts++, 'Allow once') } }
+let lastPrompt: any = null
+// Allows whatever the prompt offers first: reading, or acting.
+const ctx = { thread: { id: T }, signal: new AbortController().signal, logger: { log() {} }, ui: { select: async (o: any) => (prompts++, (lastPrompt = o), o.options[0]) } }
 const run = async (name: string, input: any = {}) => {
   try {
     return { ok: await tools.get(name).execute(name === 'browser_status' ? input : { tab: tabId, ...input }, ctx) }
@@ -78,8 +80,9 @@ check('once Chrome allows it, the address becomes the one in use', JSON.parse(re
 check('once allowed, it is read only, apart from the tab\'s own setting', paired.paired === true && paired.machine?.name === 'wandi-gateway' && paired.machine.access === 'read' && paired.tabs?.[0]?.access === 'site', paired)
 check('plugins from before pairing don\'t see the tab as actionable', paired.tab?.allow_actions === false && paired.tab?.any_origin === false, paired.tab)
 check('a read only machine reads the page', ((await run('browser_snapshot')).ok ?? '').includes('Bridge test page'))
+check('after the user lets the thread read, without being offered acting', prompts === 1 && lastPrompt?.options?.join('|') === 'Allow this thread to read|Deny', lastPrompt?.options)
 const refused = await run('browser_click', { ref: 'e1' })
-check('the plugin refuses to act before asking, and points to Can act for this machine, not the tab', /Can act for “wandi-gateway”/.test(refused.err ?? '') && prompts === 0, refused)
+check('the plugin refuses to act before asking, and points to Can act for this machine, not the tab', /Can act for “wandi-gateway”/.test(refused.err ?? '') && prompts === 1, refused)
 
 // A compromised machine skips the plugin and its prompts: Chrome still refuses what its grant doesn't allow.
 const saved = JSON.parse(readFileSync(file, 'utf8'))
@@ -112,7 +115,7 @@ check('Can act shows the tab\'s own setting', acting.tabs?.[0]?.access === 'site
 const snap = (await run('browser_snapshot')).ok as string
 const btn = snap.split('\n').find((l) => /button "Press me"/.test(l))?.match(/\[(e\d+)\]/)?.[1]
 const clicked = await run('browser_click', { ref: btn })
-check('a machine that can act clicks after the user approves', !!clicked.ok && prompts === 1, clicked)
+check('a machine that can act clicks after the user lets the thread act', !!clicked.ok && prompts === 2 && lastPrompt?.options?.[0] === 'Allow this thread to act', clicked)
 {
   const s = await message({ action: 'state' })
   const m = s.machines.find((m: any) => m.kind === 'machine')
