@@ -93,6 +93,8 @@ await popup.click('stop')
 check('Close tab closes it', await until(async () => !(await ev(`chrome.tabs.get(${opened}).then(() => true, () => false)`))))
 const second = (await call(A, 'open_tab', { url: `${PAGE}/other.html` })).result?.tab
 setup = await openSetupPage()
+// The page's poll adds the new tab's row above the box; click only once it has, or the click lands on the row.
+await until(async () => (await evaluate(setup.page, `!!document.querySelector('#ampTabs li[data-tab="${second}"]')`)) && (await setup.checked('canOpen')))
 await setup.click('canOpen')
 check('unticking it closes the tabs Amp opened', await until(async () => !(await ev(`chrome.tabs.get(${second}).then(() => true, () => false)`))))
 check('…but not the lent tab', (await lent())?.url === `${PAGE}/`)
