@@ -1,0 +1,33 @@
+<!doctype html><title>Editors</title>
+<!-- Real code editors, each drawing its text over a hidden input, as on Buildkite's policy editor. -->
+<link rel="stylesheet" href="/vendor/codemirror5/lib/codemirror.css">
+<style>.ed{height:120px;width:600px;border:1px solid #999;margin:8px 0}</style>
+<script>window.editors = {}</script>
+<h1>Editors</h1>
+<h2>CodeMirror 5</h2>
+<textarea id="cm5">{"cm5": "original"}</textarea>
+<h2>CodeMirror 6</h2>
+<div id="cm6" class="ed"></div>
+<h2>Monaco</h2>
+<div id="monaco" class="ed"></div>
+<h2>Ace</h2>
+<div id="ace" class="ed"></div>
+<script src="/vendor/codemirror5/lib/codemirror.js"></script>
+<script>
+  const cm5 = CodeMirror.fromTextArea(document.getElementById('cm5'), {lineNumbers: true, screenReaderLabel: 'CM5 policy'})
+  editors.cm5 = () => cm5.getValue()
+</script>
+<script src="/cm6.js"></script>
+<script src="/vendor/ace-builds/src-min-noconflict/ace.js"></script>
+<script>
+  const aceEditor = ace.edit('ace', {value: '{"ace": "original"}'})
+  editors.ace = () => aceEditor.getValue()
+</script>
+<script src="/vendor/monaco-editor/min/vs/loader.js"></script>
+<script>
+  require.config({paths: {vs: '/vendor/monaco-editor/min/vs'}})
+  require(['vs/editor/editor.main'], () => {
+    const m = monaco.editor.create(document.getElementById('monaco'), {value: '{"monaco": "original"}', language: 'json', ariaLabel: 'Monaco policy', minimap: {enabled: false}})
+    editors.monaco = () => m.getValue()
+  })
+</script>

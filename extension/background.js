@@ -2024,10 +2024,61 @@ async function click(target, lend, ref, rawX, rawY, token, effects) {
   return hasXY ? {clicked_at: {x: Math.round(x), y: Math.round(y)}} : {clicked: ref};
 }
 
+/** Whether typing into a node changes it: an enabled, writable text field, contenteditable, or EditContext. */
+function acceptsText() {
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
+    const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"];
+    return !this.disabled && !this.readOnly && !(this instanceof HTMLInputElement && NOT_TEXT.includes(this.type));
+  }
+  return this.isContentEditable || !!this.editContext;
+}
+
+/**
+ * Code editors (CodeMirror 5, Monaco, Ace) take keys through an input of their own that they hide,
+ * clipped to almost nothing or transparent, and draw the text over it. Returns the box around such
+ * an input, the editor a person sees and clicks, or 0 for an ordinary field.
+ */
+async function editorBox(target, backendNodeId) {
+  const objectGroup = `editor:${crypto.randomUUID()}`;
+  try {
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId: await world(target), objectGroup});
+    const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, objectGroup, functionDeclaration: function () {
+      let {left, top, right, bottom} = this.getBoundingClientRect();
+      for (let n = this.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        const b = n.getBoundingClientRect();
+        if (b.width >= 40 && b.height >= 12) {
+          const hidden = getComputedStyle(this).opacity === "0" || right - left < 4 || bottom - top < 4;
+          return hidden ? n : null;
+        }
+        if (getComputedStyle(n).overflow !== "visible") {
+          left = Math.max(left, b.left), top = Math.max(top, b.top), right = Math.min(right, b.right), bottom = Math.min(bottom, b.bottom);
+        }
+      }
+      return null;
+    }.toString()});
+    if (!result.objectId) return 0;
+    return (await cdp(target, "DOM.describeNode", {objectId: result.objectId})).node.backendNodeId;
+  } finally {
+    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
+  }
+}
+
+/** Whether an editor's box shows the last line of `text`, ignoring whitespace, which editors redraw. */
+function showsText(text) {
+  const last = text.split("\n").map((l) => l.replace(/\s+/g, "")).filter(Boolean).at(-1);
+  return !last || this.textContent.replace(/\s+/g, "").includes(last.slice(-40));
+}
+
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
 async function replaceText(target, lend, ref, text, effects) {
   const {backendNodeId, at} = await resolveRef(target, lend, ref);
-  await uncovered(at, backendNodeId, ref);
+  // A code editor's hidden input sits under the text the editor draws: then the editor must be on
+  // top, which also refuses a dialog over it.
+  const box = await editorBox(at, backendNodeId);
+  await uncovered(at, box || backendNodeId, ref);
+  if (!await isolated(at, backendNodeId, acceptsText)) {
+    throw new Error(`${ref} doesn't take typing (it is read only, disabled or not a text field), so nothing was typed. Take a new snapshot and use its textbox.`);
+  }
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
@@ -2036,7 +2087,7 @@ async function replaceText(target, lend, ref, text, effects) {
   const focused = await isolated(at, backendNodeId, function () {
     this.focus();
     if (typeof this.select === "function") this.select();
-    else {
+    else if (this.isContentEditable) {
       const range = document.createRange();
       range.selectNodeContents(this);
       getSelection().removeAllRanges();
@@ -2047,9 +2098,30 @@ async function replaceText(target, lend, ref, text, effects) {
     return active === this;
   });
   if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
-  await cdp(target, "Input.insertText", {text});
+  // The editor holds its text itself, so selecting its input selects nothing: select all as a
+  // person does, with the keys the editor's own keymap reads on this platform.
+  if (box) {
+    const mac = (await chrome.runtime.getPlatformInfo()).os === "mac";
+    await sendKey(target, {key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: mac ? MODIFIERS.Meta : MODIFIERS.Control, commands: ["selectAll"]});
+    if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
+  }
+  // Editors indent typed lines and close brackets as they go, but take pasted text as it is: so
+  // paste into one, and type only if nothing on the page handled the paste.
+  const pasted = box && await isolated(at, backendNodeId, function (text) {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    return !this.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true, composed: true}));
+  }, {value: text});
+  if (!pasted) await cdp(target, "Input.insertText", {text});
   // The page could still move focus between the check and the insert; then the outcome is unknown.
   if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
+  // An editor can drop input it doesn't understand: say so rather than report success. Some draw
+  // on the next frame.
+  if (box) {
+    let shown = false;
+    for (let i = 0; i < 15 && !(shown = await isolated(at, box, showsText, {value: text})); i++) await sleep(100);
+    if (!shown) throw new Error(`The editor at ${ref} doesn't show the new text; it may have ignored it. Take a screenshot to check.`);
+  }
   return {backendNodeId, at};
 }
 

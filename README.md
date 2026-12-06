@@ -108,7 +108,7 @@ Check **Setup and status** (**Manage** in the popup) first. Each failing check e
 | `browser_wait_for` | Wait up to 20s for text, a URL, or an element by role and name |
 | `browser_scroll` | Scroll the page |
 | `browser_click`, `browser_type`, `browser_navigate` | Click (by `ref` or hit-tested viewport `{ x, y }` with visual approval crop), type, or navigate (URLs that trigger a download return `download`) |
-| `browser_fill` | Fill a field, hiding password and one-time-code values in prompts and results |
+| `browser_fill` | Fill a field, hiding password and one-time-code values in prompts and results. `browser_type` and `browser_fill` also replace all the text in a code editor (CodeMirror 5 and 6, Ace) through its textbox, and fail rather than report success when a field doesn't take the text; Monaco isn't supported yet |
 | `browser_press` | Press a key (`Enter`, `Escape`, `Tab`, etc.) on an element or the focused target |
 | `browser_select` | Select a `<select>` option by value or label |
 | `browser_handoff` | Hand the tab back to you and wait up to 30m for **Continue** (re-attaches if an earlier call disconnected) |
