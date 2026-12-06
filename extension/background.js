@@ -2136,23 +2136,29 @@ async function replaceText(target, lend, ref, text, effects) {
   // An editor can drop input it doesn't understand: say so rather than report success. Its text
   // must change and end with the new last line. Some draw on the next frame.
   if (box) {
+    // It may already have held the text, which then shows unchanged.
     const last = text.split("\n").map((l) => l.replace(/\s+/g, "")).filter(Boolean).at(-1)?.slice(-40) ?? "";
+    const held = text.replace(/\s+/g, "") ? before.includes(text.replace(/\s+/g, "")) : !before;
     let shown = false;
     for (let i = 0; i < 15 && !shown; i++) {
       if (i) await sleep(100);
       const now = await isolated(at, box, editorText);
-      shown = now !== before && now.includes(last);
+      shown = (now !== before || held) && now.includes(last);
     }
-    if (!shown) throw new Error(`The editor at ${ref} doesn't show the new text; it may have ignored it, or already held it. Take a screenshot to check.`);
-    // Waiting gave the page time to move focus, and a submit presses Enter next.
-    if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} after typing; check the page.`);
+    if (!shown) throw new Error(`The editor at ${ref} doesn't show the new text; it may have ignored it. Take a screenshot to check.`);
   }
   return {backendNodeId, at};
 }
 
+/** Presses Enter to submit, only while the field just typed into still has focus. */
+async function submitFrom(target, at, backendNodeId, ref) {
+  if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} after typing, so Enter wasn't pressed; check the page.`);
+  await sendKey(target, parseKey("Enter"));
+}
+
 async function type(target, lend, ref, text, submit, effects) {
-  await replaceText(target, lend, ref, text, effects);
-  if (submit) await sendKey(target, parseKey("Enter"));
+  const {backendNodeId, at} = await replaceText(target, lend, ref, text, effects);
+  if (submit) await submitFrom(target, at, backendNodeId, ref);
   return {typed: ref, submitted: submit};
 }
 
@@ -2166,7 +2172,7 @@ async function fill(target, lend, ref, value, submit, approvedSecret, effects) {
   const {backendNodeId, at} = await replaceText(target, lend, ref, value, effects);
   const secret = before || await isolated(at, backendNodeId, isSecret);
   // Enter last: a submit can navigate, and then the field is gone.
-  if (submit) await sendKey(target, parseKey("Enter"));
+  if (submit) await submitFrom(target, at, backendNodeId, ref);
   return {filled: ref, value: secret ? `(hidden: ${[...value].length} characters)` : value.slice(0, 80), submitted: submit};
 }
 

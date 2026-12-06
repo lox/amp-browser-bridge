@@ -31,6 +31,8 @@ for (const [ed, name, label] of editors) {
   ref = await textbox()
   const typed = await call(A, 'type', { ref, text: `{"${ed}": "typed"}` })
   check(`type replaces all of ${name}`, typed.result?.typed === ref && (await value(ed)) === `{"${ed}": "typed"}`, { typed, value: await value(ed) })
+  const again = await call(A, 'type', { ref: await textbox(), text: `{"${ed}": "typed"}` })
+  check(`typing what ${name} already holds succeeds`, again.result?.typed && (await value(ed)) === `{"${ed}": "typed"}`, again)
 }
 
 {
