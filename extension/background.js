@@ -434,7 +434,9 @@ async function bridgeStatus(thread = "", who = null) {
     can_open_tabs: canOpen,
     // For plugins from before shared Amp tabs, which the Web Store may update this extension ahead
     // of: the one lent tab, and the tabs Amp opened.
-    tab: lent.length === 1 ? {title: lent[0].title, url: lent[0].url, site: lent[0].site, allow_actions: lent[0].access !== "read", any_origin: lent[0].access === "any"} : null,
+    // A read-only paired machine can't act on it, whatever the tab allows. The old shared key keeps
+    // the tab's own setting, so its plugins try and Chrome's refusal names the grant to change.
+    tab: lent.length === 1 ? {title: lent[0].title, url: lent[0].url, site: lent[0].site, allow_actions: (who?.kind === "legacy" || who?.access === "act") && lent[0].access !== "read", any_origin: (who?.kind === "legacy" || who?.access === "act") && lent[0].access === "any"} : null,
     agent_tabs: {enabled: canOpen, tabs: own.map(({tab, title, url}) => ({tab, title, url}))},
   };
 }
