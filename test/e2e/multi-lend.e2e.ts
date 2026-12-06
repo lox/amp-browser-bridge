@@ -154,7 +154,7 @@ const typeIn = async (tab: number, thread = A) => {
 const noTab = await run('browser_type', { ref: 'e1', text: 'x' })
 check('an action naming no tab is refused before the user is asked', /isn't an Amp tab/.test(noTab.err ?? '') && dialogs.length === 0, noTab)
 await typeIn(first)
-check('the thread is asked once to read and once to act', dialogs.length === 2 && dialogs[0].options[0] === 'Allow this thread to read' && dialogs[1].options[0] === 'Allow this thread to act', dialogs.map((d) => d.options))
+check('the thread is asked once to read and once to act', dialogs.length === 2 && dialogs[0].options[0] === 'Allow reading' && dialogs[1].options[0] === 'Allow acting', dialogs.map((d) => d.options))
 check('…and that covers another Amp tab', !!(await typeIn(second)).ok && dialogs.length === 2, dialogs.length)
 check('another thread asks for itself', !!(await typeIn(second, B)).ok && dialogs.length === 4, dialogs.length)
 await message({ action: 'stop', tabId: first })

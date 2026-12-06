@@ -23,7 +23,7 @@ await plugin({
   },
 } as any)
 const dialogs: any[] = []
-const READ = 'Allow this thread to read', READ_ACT = 'Allow this thread to read and act', ACT = 'Allow this thread to act'
+const READ = 'Allow reading', READ_ACT = 'Allow reading and acting', ACT = 'Allow acting'
 let answer = READ
 const ctx = (thread = 'T-00000000-0000-0000-0000-0000000000c1') => ({ thread: { id: thread }, signal: new AbortController().signal, ui: { select: async (o: any) => (dialogs.push(o), answer) }, logger: { log() {} } })
 // Every page tool names its Amp tab; tests that pass another tab override it.
@@ -56,7 +56,7 @@ check('status: connected, one Amp tab, read only', status.extension_connected &&
 answer = 'Deny'
 const unread = await run('browser_snapshot')
 check('deny: a thread the user turns away reads nothing', /denied/.test(unread.err ?? '') && !unread.ok, unread)
-check('the first read asks, naming the tab, offering read or read and act, and requires a human', dialogs.length === 1 && /tab \d+: “Bridge test page” on http:\/\/127.0.0.1:8765\//.test(dialogs[0]?.message) && dialogs[0]?.options?.join('|') === `${READ}|${READ_ACT}|Deny` && dialogs[0]?.requireHuman === true, dialogs[0])
+check('the first read asks, naming the tab, offering read or read and act, and requires a human', dialogs.length === 1 && /“Bridge test page” \(http:\/\/127.0.0.1:8765\/\)/.test(dialogs[0]?.message) && dialogs[0]?.options?.join('|') === `${READ}|${READ_ACT}|Deny` && dialogs[0]?.requireHuman === true, dialogs[0])
 answer = READ
 const snap = await snapshot()
 check('snapshot text has title, url and outline', snap.startsWith(`Bridge test page\n${PAGE}/`) && ref(/button "Press me"/, snap), snap)

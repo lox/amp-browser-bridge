@@ -192,9 +192,9 @@ async function call(client: BridgeClient, ctx: PluginToolContext, tool: string, 
 const grants = new Map<string, 'read' | 'act'>()
 /** Tools that show a thread what is on a page; the thread's first one asks to read. */
 const READING = new Set(['snapshot', 'screenshot', 'wait_for'])
-const READ = 'Allow this thread to read'
-const READ_ACT = 'Allow this thread to read and act'
-const ACT = 'Allow this thread to act'
+const READ = 'Allow reading'
+const READ_ACT = 'Allow reading and acting'
+const ACT = 'Allow acting'
 
 async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolContext, tool: string, input: Record<string, unknown>) {
   const key = `${client.gateId} ${ctx.thread.id}`
@@ -229,7 +229,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
     const canAct = !machine || machine.access === 'act'
     const answer = await ctx.ui.select({
       title: 'Amp wants to read your browser',
-      message: `This thread wants to read the tabs you lent Amp and the tabs Amp opened, starting with tab ${tab.tab}: “${(tab.title || 'Untitled').slice(0, 100)}” on ${tab.url || tab.site}.${canAct ? '\n\nRead and act also lets it click, type and navigate in them, within each tab\'s setting, without asking again.' : ''}`,
+      message: `Read your Amp tabs, starting with “${(tab.title || 'Untitled').slice(0, 100)}” (${tab.url || tab.site}).${canAct ? '\n\nActing also lets it click, type and navigate there without asking again.' : ''}`,
       options: canAct ? [READ, READ_ACT, 'Deny'] : [READ, 'Deny'],
       requireHuman: true,
     })
@@ -315,7 +315,7 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   }
   const answer = await ctx.ui.select({
     title: `Amp wants to ${tool} in your browser`,
-    message: `${what}\n\nAllowing also lets this thread read, click, type and navigate in every Amp tab, within each tab's setting, without asking again.`,
+    message: `${what}\n\nAllowing lets this thread act in every Amp tab without asking again.`,
     options: [ACT, 'Deny'],
     requireHuman: true,
   })
