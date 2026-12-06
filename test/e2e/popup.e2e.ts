@@ -1,7 +1,8 @@
 // The toolbar popup, clicked as a person does: Finish setup when disconnected, Lend this tab, the
-// access setting, which thread used the tab last, Continue during a handoff, the list of Amp tabs
-// with Show, Let Amp open tabs, Close tab on a tab Amp opened, and Stop lending.
-import { EXT, PAGE, api, call, check, done, evaluate, message, openPopup, pair, shot, targets, until, wakeWorker } from './lib'
+// access setting, which thread used the tab last, Continue during a handoff, Close tab on a tab Amp
+// opened, and Stop lending. Manage opens the setup page, which lists Amp tabs with Show and holds
+// Let Amp open tabs.
+import { EXT, PAGE, api, call, check, done, evaluate, message, openPopup, openSetupPage, pair, shot, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000e1'
 let { send: sw } = await wakeWorker()
@@ -26,8 +27,9 @@ await until(async () => (await api('/status', null)).extension_connected)
 popup = await openPopup(`${PAGE}/`)
 check('connected: Connected, no tab lent', (await popup.text('status')) === 'Connected' && (await popup.text('detail')) === 'No tab lent.')
 check('Lend this tab shows, without the access setting', (await popup.visible('lend')) && !(await popup.visible('access')))
-check('Let Amp open tabs shows, unticked', (await popup.visible('canOpen')) && !(await popup.checked('canOpen')))
+check('the popup has no Amp tabs list or machines, only a summary and Manage', !(await evaluate(popup.page, `!!document.getElementById('canOpen') || !!document.getElementById('machines')`)) && /^1 machine/.test(await popup.text('summary')) && (await popup.visible('manage')), await popup.text('summary'))
 
+await shot('1b-connected')
 await popup.click('lend')
 check('Lend this tab lends the active tab, limited to its site', await until(async () => (await popup.text('status')) === 'Lent') && (await pressed(popup)) === 'site')
 const lentId = (await ampTabs())[0]?.tab
@@ -63,9 +65,12 @@ await popup.close()
 // Let Amp open tabs.
 check('open_tab is refused while the box is off', /hasn't let Amp open/.test((await call(A, 'open_tab', { url: `${PAGE}/other.html` })).error ?? ''))
 popup = await openPopup(`${PAGE}/`)
-await popup.click('canOpen')
+await popup.click('manage')
+check('Manage focuses the setup page', await until(async () => (await ev(`chrome.tabs.query({active: true, currentWindow: true}).then(t => t[0].url)`)) === `chrome-extension://${EXT}/setup.html`) && (await setupTabs()) === 1)
+let setup = await openSetupPage()
+check('Let Amp open tabs shows there, unticked', (await setup.visible('canOpen')) && !(await setup.checked('canOpen')))
+await setup.click('canOpen')
 check('ticking Let Amp open tabs turns it on', await until(async () => (await api('/status', A)).can_open_tabs === true))
-await popup.close()
 const opened = (await call(A, 'open_tab', { url: `${PAGE}/other.html` })).result?.tab
 check('then a thread opens a tab', Number.isInteger(opened))
 check('status lists it as opened by Amp, any site', (await ampTabs()).find((t) => t.tab === opened)?.opened_by_amp === true && (await ampTabs()).find((t) => t.tab === opened)?.access === 'any')
@@ -74,9 +79,12 @@ check('both tabs share one Amp group', await until(async () => {
   return groups[0] >= 0 && groups[0] === groups[1]
 }))
 popup = await openPopup(`${PAGE}/`)
-check('the popup lists it among the Amp tabs', await until(async () => (await evaluate(popup.page, `document.querySelectorAll('#ampTabs li').length`)) === 1) && /Opened by Amp/.test(await popup.text('ampTabs')))
+check('the popup counts it without listing it', /^1 tab · /.test(await popup.text('summary')) && (await evaluate(popup.page, `document.querySelectorAll('#ampTabs li').length`)) === 0, await popup.text('summary'))
+await popup.close()
+setup = await openSetupPage()
+check('the setup page lists both Amp tabs', await until(async () => (await evaluate(setup.page, `document.querySelectorAll('#ampTabs li').length`)) === 2) && /Opened by Amp/.test(await setup.text('ampTabs')))
 await shot('4-amp-tabs')
-await popup.clickText('Show')
+await setup.clickQuery(`#ampTabs li[data-tab="${opened}"] button`) // Show
 check('Show brings it to the front', await until(async () => (await ev(`chrome.tabs.get(${opened}).then(t => t.active)`)) === true))
 popup = await openPopup(`${PAGE}/other.html`)
 check('on a tab Amp opened, the popup offers Close tab and Keep this tab', (await popup.text('status')) === 'Opened by Amp' && (await popup.text('stop')) === 'Close tab' && (await popup.visible('lend')) && (await popup.text('lend')) === 'Keep this tab')
@@ -84,10 +92,13 @@ await shot('5-opened-tab')
 await popup.click('stop')
 check('Close tab closes it', await until(async () => !(await ev(`chrome.tabs.get(${opened}).then(() => true, () => false)`))))
 const second = (await call(A, 'open_tab', { url: `${PAGE}/other.html` })).result?.tab
-popup = await openPopup(`${PAGE}/`)
-await popup.click('canOpen')
+setup = await openSetupPage()
+// The page's poll adds the new tab's row above the box; click only once it has, or the click lands on the row.
+await until(async () => (await evaluate(setup.page, `!!document.querySelector('#ampTabs li[data-tab="${second}"]')`)) && (await setup.checked('canOpen')))
+await setup.click('canOpen')
 check('unticking it closes the tabs Amp opened', await until(async () => !(await ev(`chrome.tabs.get(${second}).then(() => true, () => false)`))))
 check('…but not the lent tab', (await lent())?.url === `${PAGE}/`)
+popup = await openPopup(`${PAGE}/`)
 
 await popup.click('stop')
 check('Stop lending takes the tab back', await until(async () => !(await lent())))

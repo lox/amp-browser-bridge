@@ -3,7 +3,7 @@
 // so dragging a tab in lends it and dragging it out stops lending; WAIT shows everywhere while any
 // handoff waits; the popup shows the tab it opens on and lists the others; and the plugin's
 // allowances cover one thread on one site, in every Amp tab.
-import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, pair, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
+import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, openSetupPage, pair, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1', B = 'T-00000000-0000-0000-0000-0000000000b1'
 let { send: sw } = await wakeWorker()
@@ -107,7 +107,10 @@ check('Read only there limits only this tab', await until(async () => {
   return tabs.find((t) => t.tab === first)?.access === 'read' && tabs.find((t) => t.tab === second)?.access === 'site'
 }))
 await popup.clickQuery('#access [data-access="site"]')
-await popup.clickQuery(`#ampTabs li[data-tab="${second}"] button`) // Show
+check('with nothing waiting, the popup lists no other tab', (await evaluate(popup.page, `document.querySelectorAll('#ampTabs li').length`)) === 0)
+await popup.close()
+const setup = await openSetupPage()
+await setup.clickQuery(`#ampTabs li[data-tab="${second}"] button`) // Show
 check("the other tab's Show brings it to the front", await until(async () => (await ev(`chrome.tabs.get(${second}).then(t => t.active)`)) === true))
 popup = await openPopup(FIRST)
 await popup.click('stop')

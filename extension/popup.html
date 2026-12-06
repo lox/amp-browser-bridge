@@ -3,71 +3,73 @@
 <link rel="stylesheet" href="style.css">
 <style>
   body { width: 320px; background: var(--card); }
-  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-  header .dot { flex: none; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; }
+  header > div { flex: 1 1 auto; min-width: 0; }
+  .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
+  header.ok .sdot { background: var(--ok); }
+  header.wait .sdot { background: var(--wait); }
+  header.fail .sdot { background: var(--fail); }
   #status { font-weight: 600; }
-  #detail { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 250px; }
-  section { padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  section:last-of-type { border-bottom: 0; }
-  section .row:first-child { margin-top: 0; }
+  #detail { font-size: 12px; }
+  /* The detail repeats what the block below shows, except while something needs you. */
+  header:not(.wait):not(.fail) #detail { display: none; }
+  .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .small { font-size: 12px; }
+  .block { margin: 0 14px 12px; padding: 12px; border-radius: 8px; background: var(--bg); }
+  .block .row:first-child { margin-top: 0; }
+  #pairing { background: none; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--wait) 45%, transparent); }
   #error:empty { display: none; }
   #error { padding: 0 14px 10px; margin: 0; font-size: 12.5px; }
-  .small { font-size: 12px; margin-top: 2px; }
-  .tabs { list-style: none; padding: 0; margin: 8px 0 0; }
-  .tabs:empty { display: none; }
-  .tabs li { display: grid; grid-template-columns: 1fr; grid-auto-flow: column; gap: 6px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
-  .tabs li.wait .title { color: var(--wait); font-weight: 600; white-space: normal; }
-  .tabs li > div { min-width: 0; }
-  .tabs .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tabs .thread { font-size: 11.5px; white-space: nowrap; }
+  .tabs { list-style: none; padding: 0; margin: 0; }
+  .tabs li { display: flex; gap: 6px; align-items: center; padding: 6px 0; }
+  .tabs li + li { border-top: 1px solid var(--line); }
+  .tabs li > div { flex: 1 1 auto; min-width: 0; }
   .tabs button { padding: 2px 8px; font-size: 12.5px; }
-  .label { margin: 0 0 6px; }
-  .access { display: flex; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  #pairRequests { margin-top: 6px; }
+  .code { font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
+  #ampTabs:empty { display: none; }
+  #ampTabs { margin: 0 14px 12px; }
+  #ampTabs .title { color: var(--wait); }
+  #lastUsed .thread { color: var(--muted); }
+  #waitNote { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; color: var(--wait); }
+  #waitNote span { flex: 1 1 auto; min-width: 0; }
+  #controls > .row { margin-top: 10px; }
+  #controls.unlent #lend { width: 100%; }
+  #controls:not(.unlent) .row button, #continue { padding: 2px 8px; font-size: 12.5px; }
+  #stop { border-color: transparent; background: none; color: var(--muted); margin-left: auto; }
+  #stop:hover { color: var(--text); }
+  .access { display: flex; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--card); }
   .access button { flex: 1 1 auto; min-width: 0; border: 0; border-radius: 0; padding: 4px 6px; font-size: 12.5px; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .access button + button { border-left: 1px solid var(--line); }
   .access button[aria-pressed="true"] { background: #1d4ed8; color: #fff; }
-  .tabs .site { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #amp label { margin-top: 8px; }
-  .code { font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
-  .machine .access { margin-top: 4px; }
-  .tabs .machine .site { white-space: normal; }
-  footer { padding: 8px 14px; font-size: 12.5px; border-top: 1px solid var(--line); }
+  #manage { display: flex; width: 100%; gap: 8px; align-items: center; padding: 9px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-weight: 400; }
+  #manage:hover { background: var(--bg); }
+  #summary { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #manage { white-space: nowrap; }
+  .warn { color: var(--wait); }
 </style>
-<header id="head"><span class="dot"></span><div><div id="status">Loading…</div><div id="detail" class="muted"></div></div></header>
-<section id="setup" class="hidden">
-  <div class="row"><button id="openSetup" class="primary">Finish setup</button><button id="reconnect" class="hidden">Reconnect</button></div>
-</section>
-<section id="pairing" class="hidden">
-  <div class="muted small label">Asking to use this browser. Allow only if the code matches the one in your Amp thread.</div>
+<header id="head"><span class="sdot"></span><div><div id="status" class="ell">Loading…</div><div id="detail" class="muted ell"></div></div></header>
+<section id="pairing" class="block hidden">
+  <div class="muted small">Asking to use this browser. Allow only if the code matches the one in your Amp thread.</div>
   <ul id="pairRequests" class="tabs"></ul>
 </section>
-<section id="controls" class="hidden">
-  <div class="muted small label">This tab</div>
-  <div class="row">
-    <button id="lend" class="primary">Lend this tab</button>
-    <button id="continue" class="primary hidden">Continue</button>
-    <button id="stop" class="hidden">Stop lending</button>
-  </div>
-  <div id="lendHint" class="muted small">Adds it to the green Amp group. Dragging it into the group does the same.</div>
+<section id="setup" class="block hidden">
+  <div class="row"><button id="openSetup" class="primary">Finish setup</button><button id="reconnect" class="hidden">Reconnect</button></div>
+</section>
+<section id="controls" class="block hidden">
+  <div id="hereTitle" class="ell"></div>
+  <div id="lastUsed" class="muted small ell"></div>
+  <div id="waitNote" class="hidden"><span id="waitText"></span><button id="continue" class="primary">Continue</button></div>
   <div id="here" class="hidden">
     <div id="access" class="access" role="group" aria-label="What Amp may do">
       <button data-access="read">Read only</button>
       <button data-access="site" id="siteAccess"></button>
       <button data-access="any">Any site</button>
     </div>
-    <div id="lastUsed" class="muted small"></div>
   </div>
+  <div class="row"><button id="lend" class="primary">Lend this tab</button><button id="stop" class="hidden">Stop lending</button></div>
 </section>
-<section id="amp" class="hidden">
-  <div class="muted small">Amp tabs. Any thread can use any of them.</div>
-  <ul id="ampTabs" class="tabs"></ul>
-  <label><input id="canOpen" type="checkbox"> Let Amp open tabs</label>
-  <div class="muted small">In the background, in the Amp group. They close after 10 idle minutes.</div>
-</section>
-<section id="machinesSection" class="hidden">
-  <div class="muted small">Machines. Chrome holds each to what you allow here.</div>
-  <ul id="machines" class="tabs"></ul>
-</section>
+<ul id="ampTabs" class="tabs"></ul>
 <p id="error" class="error"></p>
-<footer><a href="#" id="setupLink">Setup and status</a></footer>
+<button id="manage" title="Setup and status: Amp tabs, Let Amp open tabs, and machines"><span id="summary" class="muted"></span>Manage ›</button>
 <script src="popup.js"></script>
