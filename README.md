@@ -19,7 +19,7 @@ Heavily inspired by [OpenCode Browse](https://opencode.ai/product/browse).
 - Traffic between Amp and Chrome is **end-to-end encrypted with forward secrecy**. The stateless reflector (`relay/`) sees only ciphertext and a pseudonymous routing hash — never URLs, snapshots, screenshots, passwords, or your Amp user ID.
 - Click **Stop lending**, drag the tab out of the green **Amp** group, or close it at any time to disconnect it.
 
-- Each machine pairs with its own key, which you allow in Chrome after comparing a code. New machines and orbs start **Read only**, and Chrome enforces each one's grant, so a machine that skips the plugin's prompts still can't do more than you allowed. Revoke a machine in the popup at any time.
+- Each machine pairs with its own key, which you allow in Chrome after comparing a code. New machines and orbs start **Read only**, and Chrome enforces each one's grant, so a machine that skips the plugin's prompts still can't do more than you allowed. Revoke a machine on **Setup and status** at any time.
 
 Approval prompts happen in the plugin, so a machine you let act can call Chrome directly within the extension's tab and permission boundaries. See [Security](#security) for details.
 
@@ -37,14 +37,14 @@ You'll need Chrome 116+ on any desktop OS.
 
 2. **Install the extension** from the [Chrome Web Store](https://chromewebstore.google.com/detail/hgigeejknnccieodeahgkjbnjibenpib): click **Add to Chrome**, then pin it to Chrome's toolbar. To try changes that aren't in the store yet, load `extension/` unpacked instead (see [Develop](#develop)).
 
-   Installing opens the setup checklist (or click **Setup and status** in the popup).
+   Installing opens the setup checklist (or click **Manage** in the popup).
 
-3. **Connect your machines.** Each machine pairs once with its own key; orbs, which come and go, share one orbs key. Open **Setup and status** in Chrome (the toolbar popup's link):
+3. **Connect your machines.** Each machine pairs once with its own key; orbs, which come and go, share one orbs key. Open **Setup and status** in Chrome (**Manage** in the toolbar popup):
 
    - **Runners and other machines:** click **Copy browser address** (`abb2a_…`; it only says where your browser is, it isn't a secret) and give it to an Amp thread on that machine: *"pair with my browser: abb2a_…"*. The plugin makes the machine's key in `~/.amp-browser-bridge/machine.json` (readable only by its user; set `AMP_BROWSER_BRIDGE_HOME` to move it), and Chrome's toolbar icon shows **PAIR**. Open the popup, check that the code matches the one in the thread, and click **Allow** (or **Deny**). Runners need no secrets, so locked-down runners that keep `--amp-env` off can pair too. The popup shows the machine's host name; set `AMP_BROWSER_BRIDGE_NAME` to choose another.
    - **Orbs:** click **Copy orbs key** (`abb2o_…`, a secret), then in any Amp thread ask *"save my browser bridge key"* — Amp opens its masked secret dialog (`manage_amp` → personal secret `BROWSER_BRIDGE_KEY`), or add `BROWSER_BRIDGE_KEY` on your [Secrets & Env Vars](https://ampcode.com/settings/environment-variables) page. Already-running orbs pick it up after `amp orb restart-processes`. A machine that has paired uses its own key even if it also receives `BROWSER_BRIDGE_KEY`; an unpaired runner with `--amp-env` on uses the orbs key and gets the orbs grant.
 
-   Every machine, and all orbs together, start on **Read only**: they can read every Amp tab but not click, type, navigate, or open or close tabs. Under **Machines** in the popup, choose **Can act** to let one act within each tab's own setting, with Amp's approval prompts. The list shows when each was last used, and **Revoke** removes a machine (it must pair again). For orbs, **New key** replaces the orbs key; orbs on the old one are told to copy the new one.
+   Every machine, and all orbs together, start on **Read only**: they can read every Amp tab but not click, type, navigate, or open or close tabs. Under **Machines** on **Setup and status**, choose **Can act** to let one act within each tab's own setting, with Amp's approval prompts. The list shows when each was last used, and **Revoke** removes a machine (it must pair again). For orbs, **New key** replaces the orbs key; orbs on the old one are told to copy the new one.
 
    **Why one key for orbs?** Orbs are thrown away and recreated, and their home directory with them, so pairing each would ask you to approve a new machine for almost every thread. They already receive your personal secrets, so a shared orbs key adds no new place for a secret to leak, and it gets its own limits and its own revoke separate from your runners.
 
@@ -56,26 +56,28 @@ The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the ta
 
 Amp tabs are shared: any thread can use any of them, and each thread keeps its own element refs, so one thread's snapshot never renumbers another's. Every page tool names its tab by id, from `browser_status` (which lists every Amp tab with its title, URL, access and the thread that used it last), so tell a thread which tab you mean. Two threads working in one tab can still get in each other's way, by navigating it for example, so give parallel threads a tab each.
 
-The popup has two parts. **This tab**, for the tab you opened it on:
+The popup covers the tab you opened it on, and anything that needs you now:
 
 - **Lend this tab**, or once it's an Amp tab, **Stop lending** (or **Close tab** for a tab Amp opened), and **Continue** while Amp waits for you there. **Keep this tab** turns a tab Amp opened into a lent tab, and **Lend on this site** appears when you have taken a site-limited tab to another site.
 - What Amp may do there: **Read only**, only this site (the default for a tab you lend), or **Any site** (the default for a tab Amp opens). Amp still asks before each action, with an option to allow that site for the thread.
 - Which thread used the tab last.
+- Machines asking to pair, with their code, **Allow** and **Deny**.
+- Another Amp tab where Amp waits for you, with **Continue** and **Show**.
 
-Below it, the other Amp tabs, with **Show** and, while Amp waits on one, **Continue**, and the **Let Amp open tabs** switch. While Amp waits for you in any tab, the toolbar icon shows **WAIT** on every tab.
+Its footer counts the other Amp tabs and the paired machines, and says how many can act. **Manage** opens **Setup and status**, which lists every Amp tab with **Show**, holds **Let Amp open tabs**, and lists the machines with **Read only** / **Can act** and **Revoke**. While Amp waits for you in any tab, the toolbar icon shows **WAIT** on every tab.
 
 If a modal or banner covers the element Amp tries to use, the action fails (naming what is on top) instead of clicking whatever is on top. When a checkbox or radio button is drawn over by a picture of itself, Amp clicks its label instead. A shared container's `tabindex="-1"`, such as on a dialog, does not by itself block that fallback, provided the container has no click listener of its own. Actionable ancestors (even shared ones), ancestors in the Tab order, and separate focusable wrappers around the label do block it. The click-listener check applies only to mouse clicks: typing, filling, key presses and selecting operate on the resolved control directly, while still checking for unrelated overlays. Overlapping clickable elements keep their own refs: overlap alone does not prove they perform the same action.
 
 ### Background tabs
 
-Turn on **Let Amp open tabs** in the popup to let threads open background tabs without you lending one. Amp asks before opening a site, then puts the tab in the window's **Amp** group, collapsed if it starts the group.
+Turn on **Let Amp open tabs** on **Setup and status** to let threads open background tabs without you lending one. Amp asks before opening a site, then puts the tab in the window's **Amp** group, collapsed if it starts the group.
 
-- Like every Amp tab, any thread can use it. It starts on **Any site** (still with approval prompts), and you can limit it in the popup.
+- Like every Amp tab, any thread can use it. It starts on **Any site** (still with approval prompts), and you can limit it in the popup on that tab.
 - It closes after 10 idle minutes, when you click **Close tab**, or when you turn **Let Amp open tabs** off. Lending it keeps it open as a lent tab.
 - Chrome freezes hidden background tabs, so each command wakes the tab first so the page still reacts.
 - Dragging it out of the group, editing the group, or cancelling Chrome's debugger bar turns it into a normal tab.
 
-**Known issue:** Chrome silently drops clicks and `submit` Enter keys on background tabs that have never been visible, even though the tool reports success. Click the tab (or **Show** in the popup) once to work around it.
+**Known issue:** Chrome silently drops clicks and `submit` Enter keys on background tabs that have never been visible, even though the tool reports success. Click the tab (or **Show** on **Setup and status**) once to work around it.
 
 ### Bot checks
 
@@ -83,13 +85,13 @@ When navigating or taking a snapshot, the extension checks for bot challenges (C
 
 ## Troubleshooting
 
-Check **Setup and status** in the popup first. Each failing check explains how to fix it.
+Check **Setup and status** (**Manage** in the popup) first. Each failing check explains how to fix it.
 
 - **A thread is using the wrong tab:** tell it which one you meant; `browser_status` lists the Amp tabs with their ids and titles.
 - **`browser_status` says Chrome isn't connected:** open Chrome (the extension reconnects on its own within seconds) and check that **Connected to reflector** is green on **Setup and status**.
 - **Upgrading from a shared setup key (`abb1_…`, before pairing):** after the extension updates, Chrome keeps accepting the setup key Amp already used, with clicks and typing allowed as before, and lists it under **Machines** as **Old shared setup key**. Update the `browser-bridge` plugin in your personal plugins, then move each executor off it: save the orbs key as `BROWSER_BRIDGE_KEY` in place of the setup key (plus `amp orb restart-processes` in running orbs), and pair each runner (`browser_status` on the old key tells the thread its browser address, so asking it to pair is enough). Then **Revoke** the old shared key; anything still using it is told how to pair or where to get the orbs key. A new install never accepts a setup key.
 - **"Chrome hasn't approved" / "denied":** open the toolbar popup and **Allow** the machine; a denied machine stays denied until Chrome restarts, then may ask again.
-- **"Chrome lets … read Amp tabs but not change them":** choose **Can act** for that machine (or Orbs) under **Machines** in the popup.
+- **"Chrome lets … read Amp tabs but not change them":** choose **Can act** for that machine (or Orbs) under **Machines** on **Setup and status**.
 - **HTTP 401 from the reflector after updating, while Chrome shows connected:** a self-hosted reflector is older than the extension. Redeploy it from `relay/` (see [Self-hosting](#self-hosting-the-reflector-relay)).
 - **Chrome could not read the request:** the browser address is from another Chrome profile or an earlier install. Ask the thread to pair again with the current address.
 - **Moving from the unpacked build to the store build:** install from the [Chrome Web Store](https://chromewebstore.google.com/detail/hgigeejknnccieodeahgkjbnjibenpib), then remove the unpacked **Amp Browser Bridge** in `chrome://extensions`. The store build has its own address and orbs key, so delete `~/.amp-browser-bridge/machine.json` on each runner and pair it again, and update your `BROWSER_BRIDGE_KEY` secret with the new orbs key (plus `amp orb restart-processes` in already-running orbs). Lend your tab again from the new extension's toolbar icon.

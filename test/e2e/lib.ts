@@ -171,6 +171,21 @@ export async function openPopup(url: string) {
   // popup.js renders once it has the extension's state, and Chrome drops input until the popup shows.
   const ready = await until(async () => (await evaluate(page, `document.visibilityState === 'visible' && document.getElementById('status').textContent !== 'Loading…'`)) === true)
   if (!ready) throw new Error('the popup did not show')
+  return controls(page)
+}
+
+// The setup page, where Amp tabs, Let Amp open tabs and Machines live, brought to the front and
+// opened if it isn't already. Its helpers match the popup's.
+export async function openSetupPage() {
+  const url = `chrome-extension://${EXT}/setup.html`
+  const target = (await targets()).find((t) => t.type === 'page' && t.url === url) ?? (await openTarget(url))
+  await showTab(url)
+  const page = cdp(target.webSocketDebuggerUrl)
+  if (!(await until(async () => (await evaluate(page, `document.readyState === 'complete' && document.querySelector('#relay .detail')?.textContent !== ''`)) === true))) throw new Error('the setup page did not load')
+  return controls(page)
+}
+
+function controls(page: Send) {
   return {
     page,
     click: (id: string) => clickElement(page, `document.getElementById(${JSON.stringify(id)})`),

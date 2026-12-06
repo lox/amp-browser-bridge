@@ -1,11 +1,13 @@
 // The setup and status checklist. Polls the service worker's state and lets you copy
 // this browser's address and orbs key (without ever rendering the secret on screen) or point at a custom reflector.
+// Below it, every Amp tab and every paired machine, with what each may do; the popup covers only its own tab.
 const $ = (id) => document.getElementById(id);
 const escape = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A template whose interpolated values are escaped; the literal parts are trusted markup. */
 const html = (strings, ...values) => strings.reduce((out, s, i) => out + escape(values[i - 1]) + s);
 
 let editingRelay = false;
+let listsShown = "";
 let copyTimer = null;
 
 function step(id, status, detail) {
@@ -56,9 +58,9 @@ function render(s) {
   const PAIR = `<b>Runners and other machines</b> pair one by one: click <b>Copy browser address</b> (not a secret) and give it to
     an Amp thread on that machine. Chrome then asks you to allow it in the toolbar popup.
     <b>Orbs</b> share the orbs key, a secret: click <b>Copy orbs key</b> and save it as your personal Amp secret
-    <code>BROWSER_BRIDGE_KEY</code>. New machines and orbs start read only; change that under Machines in the popup.`;
+    <code>BROWSER_BRIDGE_KEY</code>. New machines and orbs start read only; change that under Machines below.`;
   const OLD = legacy ? `<p>This browser still accepts the old shared setup key, with clicks and typing allowed.
-    Once your machines are paired and orbs use the orbs key, revoke <b>Old shared setup key</b> in the popup.</p>` : "";
+    Once your machines are paired and orbs use the orbs key, revoke <b>Old shared setup key</b> under Machines below.</p>` : "";
   if (s.pairRequests?.length) step("amp", "wait", html`${s.pairRequests[0].name} is asking to pair. Open the toolbar popup to allow or deny it.`);
   else if (used) step("amp", "ok", html`Paired: ${[...paired.map((m) => m.name), ...(orbs?.lastUsed ? ["orbs"] : [])].join(", ")}.` + OLD);
   else if (legacy && s.everUsed) step("amp", "ok", `Amp uses the old shared setup key. ${PAIR}` + OLD);
@@ -75,6 +77,78 @@ function render(s) {
   else if (lent.length > 1) step("lent", "ok", html`${lent.length} tabs lent: ${lent.map((t) => t.title || t.url).join(", ")}`);
   else if (one) step("lent", "ok", html`Lent ${one.access === "read" ? "read only" : "with clicks and typing allowed"}: ${one.title || one.url}`);
   else step("lent", "", TODO_LEND);
+
+  // Rebuilt only when they change, so polling doesn't take focus off their buttons.
+  const lists = JSON.stringify([s.tabs, s.handoffs, s.machines, s.canOpen, Math.floor(Date.now() / 60_000)]);
+  if (lists !== listsShown) {
+    listsShown = lists;
+    $("ampTabs").replaceChildren(...s.tabs.map((t) => tabRow(t, s.handoffs.find((h) => h.tabId === t.tabId))));
+    $("machines").replaceChildren(...(s.machines ?? []).map(machineRow));
+    $("canOpen").checked = !!s.canOpen;
+  }
+}
+
+function button(text, onclick) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}
+
+/** The site an access setting names, without its scheme. */
+const siteName = (site) => (site || "").replace(/^https?:\/\//, "");
+
+/** "5 min ago" for a time in the past, or "never". */
+function ago(at) {
+  if (!at) return "never";
+  const min = Math.round((Date.now() - at) / 60_000);
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
+}
+
+/** An Amp tab: its page, its site or who opened it, and Show. Continue is in the popup on that tab. */
+function tabRow(t, waiting) {
+  const li = document.createElement("li");
+  li.dataset.tab = t.tabId;
+  li.classList.toggle("wait", !!waiting);
+  const text = document.createElement("div");
+  text.className = "title";
+  text.textContent = waiting ? `Amp needs you: ${waiting.message}` : t.title || t.url;
+  text.title = t.url;
+  const sub = document.createElement("div");
+  sub.className = "site muted";
+  sub.textContent = [t.opened ? "Opened by Amp" : siteName(t.site), t.access === "read" ? "read only" : t.access === "any" ? "any site" : ""].filter(Boolean).join(" · ");
+  const info = document.createElement("div");
+  info.append(text, sub);
+  li.append(info, button("Show", () => chrome.runtime.sendMessage({action: "showTab", tabId: t.tabId})));
+  return li;
+}
+
+/** A paired machine: when it was last used, what it may do, and Revoke. */
+function machineRow(m) {
+  const li = document.createElement("li");
+  li.dataset.machine = m.id;
+  const info = document.createElement("div");
+  const name = document.createElement("div");
+  name.className = "title";
+  name.textContent = m.name;
+  const sub = document.createElement("div");
+  sub.className = "site muted";
+  sub.textContent = `${m.kind === "orbs" ? "Every orb with the orbs key · " : m.kind === "legacy" ? "Anything with the old key · " : ""}${m.lastUsed ? `used ${ago(m.lastUsed)}` : "not used yet"}`;
+  info.append(name, sub);
+  const access = document.createElement("div");
+  access.className = "access";
+  access.setAttribute("role", "group");
+  access.setAttribute("aria-label", `What ${m.name} may do`);
+  for (const [value, label] of [["read", "Read only"], ["act", "Can act"]]) {
+    const b = button(label, () => ask({action: "machineAccess", id: m.id, access: value}));
+    b.dataset.access = value;
+    b.setAttribute("aria-pressed", String(m.access === value));
+    access.append(b);
+  }
+  const revoke = button(m.kind === "orbs" ? "New key" : "Revoke", () => ask({action: "revokeMachine", id: m.id}));
+  revoke.title = m.kind === "orbs" ? "Give orbs a new key; orbs with the old one stop working" : `Stop ${m.name} from using this browser`;
+  li.append(info, access, revoke);
+  return li;
 }
 
 const ask = (message) => chrome.runtime.sendMessage(message).then(render);
@@ -99,6 +173,7 @@ $("saveRelay").onclick = () => saveRelay($("relayInput").value);
 $("relayInput").onkeydown = (event) => event.key === "Enter" && saveRelay($("relayInput").value);
 $("resetRelay").onclick = () => saveRelay("");
 $("reconnect").onclick = () => ask({action: "reconnect"});
+$("canOpen").onchange = () => ask({action: "openTabs", enabled: $("canOpen").checked});
 
 /** Copies a value the extension hands out, without ever rendering it on the page. */
 function copyButton(id, action, field, note) {

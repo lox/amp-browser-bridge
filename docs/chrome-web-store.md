@@ -186,7 +186,7 @@ To try the extension locally on 127.0.0.1 without an Amp account:
 2. Install the extension. On the setup page that opens, click "Change reflector", enter http://127.0.0.1:19989, and click Save. Click "Copy orbs key", then in a second terminal export it without recording it in shell history:
    read -rs BROWSER_BRIDGE_KEY && export BROWSER_BRIDGE_KEY
    (paste the copied key and press Enter)
-3. Open any web page, click the extension's toolbar icon, and click "Lend this tab". Under Machines in the same popup, choose "Can act" for Orbs to try clicks (they start read only).
+3. Open any web page, click the extension's toolbar icon, and click "Lend this tab". Click "Manage" in the popup and, under Machines, choose "Can act" for Orbs to try clicks (they start read only).
 4. Read the page as an Amp thread would:
    bun scripts/call.ts snapshot
    Requests and responses are end-to-end encrypted with the orbs key in BROWSER_BRIDGE_KEY. It uses the lent tab; with several lent, pass its id, as in '{"tab":123,"ref":"e1"}'. Other tools: bun scripts/call.ts screenshot, and bun scripts/call.ts click '{"ref":"e1"}' with a ref from the snapshot.

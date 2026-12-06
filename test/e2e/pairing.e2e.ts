@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createClient, createKeyClient, createMachineClient, generateMachineKey, machineIdentity, parseAddress, sealMachineRequest } from '../../plugin/crypto'
-import { BRIDGE, PAGE, check, done, evaluate, message, openPopup, pair, reloadExtension, shot, showTab, until, wakeWorker } from './lib'
+import { BRIDGE, PAGE, check, done, evaluate, message, openPopup, openSetupPage, pair, reloadExtension, shot, showTab, until, wakeWorker } from './lib'
 
 const T = 'T-00000000-0000-0000-0000-0000000000d1'
 let { send: sw } = await wakeWorker()
@@ -65,9 +65,12 @@ check('an unpaired machine can\'t read tabs', /hasn't approved/.test(early.err ?
   check('the badge says PAIR', (await evaluate(sw, `chrome.action.getBadgeText({})`)) === 'PAIR')
   await shot('1-pair-request')
   await popup.clickQuery(`${row} button.primary`)
-  check('Allow lists it under Machines, read only', await until(async () => (await evaluate(popup.page, `(() => { const li = document.querySelector('#machines li:not([data-machine="orbs"])'); return li ? li.querySelector('.title').textContent + '|' + li.querySelector('[aria-pressed="true"]').textContent : '' })()`)) === 'wandi-gateway|Read only'))
-  await shot('2-machines')
+  check('Allow takes the request away and counts the machine', await until(async () => !(await popup.visible('pairing')) && /2 machines/.test(await popup.text('summary'))))
   await popup.close()
+  const setup = await openSetupPage()
+  check('the setup page lists it under Machines, read only', await until(async () => (await evaluate(setup.page, `(() => { const li = document.querySelector('#machines li:not([data-machine="orbs"])'); return li ? li.querySelector('.title').textContent + '|' + li.querySelector('[aria-pressed="true"]').textContent : '' })()`)) === 'wandi-gateway|Read only'))
+  await evaluate(setup.page, `document.getElementById('machines').scrollIntoView({block: 'center'})`)
+  await shot('2-machines')
 }
 
 const paired = await status()
@@ -99,8 +102,10 @@ for (const tool of ['open_tab', 'close_tab', 'click', 'type', 'fill', 'press', '
   check('a request with a forged machine proof is rejected', res.status === 401, res.status)
 }
 
-// Can act: the tab's own setting applies again, with the plugin's prompts.
-await message({ action: 'machineAccess', id: (await message({ action: 'state' })).machines.find((m: any) => m.kind === 'machine').id, access: 'act' })
+// Can act, clicked on the setup page: the tab's own setting applies again, with the plugin's prompts.
+const machineId = (await message({ action: 'state' })).machines.find((m: any) => m.kind === 'machine').id
+await (await openSetupPage()).clickQuery(`#machines li[data-machine="${machineId}"] [data-access="act"]`)
+await until(async () => (await message({ action: 'state' })).machines.find((m: any) => m.id === machineId)?.access === 'act')
 const acting = await status()
 check('Can act shows the tab\'s own setting', acting.tabs?.[0]?.access === 'site', acting)
 const snap = (await run('browser_snapshot')).ok as string
@@ -152,7 +157,11 @@ check('a machine that can act clicks after the user approves', !!clicked.ok && p
 }
 
 // Revoke: the machine has to pair again.
-await message({ action: 'revokeMachine', id: (await message({ action: 'state' })).machines.find((m: any) => m.kind === 'machine').id })
+{
+  const setup = await openSetupPage()
+  await setup.clickQuery(`#machines li[data-machine="${machineId}"] > button`) // Revoke
+  check('Revoke on the setup page removes it from the list', await until(async () => !(await evaluate(setup.page, `!!document.querySelector('#machines li[data-machine="${machineId}"]')`))))
+}
 const revoked = await status()
 check('a revoked machine is asked to pair again', revoked.paired === false && /Allow next to/.test(revoked.next), revoked)
 check('and can no longer read tabs', /hasn't approved/.test((await run('browser_snapshot')).err ?? ''))

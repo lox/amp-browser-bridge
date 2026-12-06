@@ -9,6 +9,24 @@
   .inline-link { font-size: 13px; }
   footer { margin-top: 16px; font-size: 13px; }
   footer a { white-space: nowrap; }
+  h2.section { font-size: 15px; margin: 28px 0 0; }
+  .card.list { padding: 10px 20px 14px; margin-top: 10px; }
+  .small { font-size: 12.5px; }
+  .tabs { list-style: none; padding: 0; margin: 0; }
+  .tabs:empty::before { content: attr(data-empty); display: block; padding: 6px 0; color: var(--muted); }
+  .tabs li { display: flex; gap: 10px; align-items: center; padding: 8px 0; }
+  .tabs li + li { border-top: 1px solid var(--line); }
+  .tabs li > div:first-child { flex: 1 1 auto; min-width: 0; }
+  .tabs li > button { min-width: 76px; }
+  .tabs li.wait .title { color: var(--wait); }
+  .tabs .title, .tabs .site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs .site { font-size: 12.5px; }
+  .tabs button { padding: 3px 10px; font-size: 13px; }
+  .access { display: flex; flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .access button { border: 0; border-radius: 0; padding: 3px 10px; background: transparent; white-space: nowrap; }
+  .access button + button { border-left: 1px solid var(--line); }
+  .access button[aria-pressed="true"] { background: #1d4ed8; color: #fff; }
+  .card.list label { margin-top: 10px; }
 </style>
 <main>
   <h1>Amp Browser Bridge<small>Lend one Chrome tab to your Amp threads across orbs and runners.</small></h1>
@@ -49,6 +67,17 @@
         <div><h2>A tab is lent</h2><div class="detail"></div></div>
       </li>
     </ol>
+  </div>
+  <h2 class="section">Amp tabs</h2>
+  <div class="card list">
+    <ul id="ampTabs" class="tabs" data-empty="No tabs are lent."></ul>
+    <label><input id="canOpen" type="checkbox"> Let Amp open tabs</label>
+    <div class="muted small">In the background, in the Amp group. They close after 10 idle minutes. Any thread can use any Amp tab.</div>
+  </div>
+  <h2 class="section">Machines</h2>
+  <div class="card list">
+    <ul id="machines" class="tabs" data-empty="No machines are paired yet."></ul>
+    <div class="muted small">Chrome holds each machine to what you allow here.</div>
   </div>
   <footer class="muted">End-to-end encrypted: the reflector sees only ciphertext.
     <a href="https://github.com/lox/amp-browser-bridge#readme" target="_blank">How it works</a></footer>
