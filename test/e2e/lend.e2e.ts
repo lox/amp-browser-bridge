@@ -1,7 +1,7 @@
 // A lend from start to finish, driven over the bridge's HTTP API as two threads: pairing, read-only,
 // the site limit and re-lending,
 // a worker restart, click and type, overlays, the site limit, stale refs and a handoff.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, message, pair, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, targets, message, pair, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
 let { send: sw } = await wakeWorker()
@@ -18,8 +18,9 @@ await showTab(`${PAGE}/`)
   const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
   // Chromium can open the first page before the other extension's content script is ready.
   await pg('Page.reload')
-  // Loaded, in the frame tree Chrome checks, not only in the DOM.
-  const frame = async () => ((await pg('Page.getFrameTree')).frameTree.childFrames ?? []).some((f: any) => f.frame.url.startsWith('chrome-extension://'))
+  // Loaded as Chrome sees it, not only in the DOM. An extension's frame runs out of process, so Chrome
+  // lists it as a target of its own rather than in the page's frame tree.
+  const frame = async () => (await targets()).some((t) => t.type === 'iframe' && t.url.startsWith('chrome-extension://'))
   await until(async () => { await pg('Runtime.evaluate', { expression: `document.getElementById("other-extension-frame") || postMessage('other-extension-frame', '*')` }); return frame() })
   const refused = await message({ action: 'lend', tabId })
   check("lending a page with another extension's frame explains why", refused.ok === false && /Another extension, such as a password manager/.test(refused.error), refused.error)

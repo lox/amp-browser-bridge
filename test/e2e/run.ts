@@ -13,8 +13,33 @@ const chrome = process.env.CHROME_BIN ?? (existsSync(forTesting) ? readdirSync(f
 if (!chrome) throw new Error('Set CHROME_BIN to a Chrome for Testing or Chromium binary')
 
 const only = process.argv.slice(2)
-const scripts = [...new Bun.Glob('*.e2e.ts').scanSync(import.meta.dir)].sort().filter((f) => !only.length || only.some((o) => f.includes(o)))
-if (!scripts.length) throw new Error(`No test/e2e script matches ${only.join(', ')}`)
+const matching = [...new Bun.Glob('*.e2e.ts').scanSync(import.meta.dir)].sort().filter((f) => !only.length || only.some((o) => f.includes(o)))
+if (!matching.length) throw new Error(`No test/e2e script matches ${only.join(', ')}`)
+
+// Under Buildkite `parallelism`, each job runs its share of the scripts: longest first, each to the
+// least-loaded job, by these seconds. An unlisted script counts as 5 and still runs in exactly one job.
+const seconds: Record<string, number> = {
+  'lend.e2e.ts': 14, 'agent-tabs.e2e.ts': 14, 'frozen-tab.e2e.ts': 11, 'agent-tabs-lifecycle.e2e.ts': 11, 'pairing.e2e.ts': 9,
+  'frames.e2e.ts': 6, 'plugin.e2e.ts': 6, 'popup.e2e.ts': 6, 'setup.e2e.ts': 6, 'reflector.e2e.ts': 5, 'stale-group.e2e.ts': 5,
+  'multi-lend.e2e.ts': 5, 'tab-group.e2e.ts': 3, 'scrolled-page.e2e.ts': 2, 'signin.e2e.ts': 2, 'clickable.e2e.ts': 1,
+}
+const rawCount = process.env.BUILDKITE_PARALLEL_JOB_COUNT, rawShard = process.env.BUILDKITE_PARALLEL_JOB
+const count = !rawCount && !rawShard ? 1 : /^\d+$/.test(rawCount ?? '') ? Number(rawCount) : 0
+const shard = !rawCount && !rawShard ? 0 : /^\d+$/.test(rawShard ?? '') ? Number(rawShard) : -1
+if (count < 1 || shard < 0 || shard >= count) {
+  throw new Error(`Invalid BUILDKITE_PARALLEL_JOB=${rawShard} / BUILDKITE_PARALLEL_JOB_COUNT=${rawCount}`)
+}
+const load = Array<number>(count).fill(0)
+const scripts = matching
+  .toSorted((a, b) => (seconds[b] ?? 5) - (seconds[a] ?? 5) || a.localeCompare(b))
+  .filter((script) => {
+    const job = load.indexOf(Math.min(...load))
+    load[job] += seconds[script] ?? 5
+    return job === shard
+  })
+  .sort()
+if (count > 1) console.log(`job ${shard + 1} of ${count}: ${scripts.join(' ') || '(none)'}`)
+if (!scripts.length) process.exit(0)
 
 async function waitFor(what: string, f: () => Promise<boolean> | boolean, ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (await Promise.resolve().then(f).catch(() => false)) return
