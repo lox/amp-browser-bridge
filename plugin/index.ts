@@ -162,7 +162,7 @@ function report(client: Client, s: any, kept = '') {
     const name = s.pairing?.machine ?? machineName()
     if (s.pairing?.state === 'denied') return out(`The user denied “${name}” in Chrome. Tell them, and don't ask again unless they want to pair it.${kept}`)
     const code = client.code ? ` Its code is ${client.code}: the popup must show the same code, or they should click Deny.` : ''
-    return out(`Ask the user to click the Amp Browser Bridge icon in Chrome and click Allow next to “${name}”.${code} Then call browser_status again. The request shows in the popup for 10 minutes after each browser_status call: if the user can't find it, call browser_status again to show it again and have them reopen the popup.${kept}`)
+    return out(`Ask the user to click the Amp Browser Bridge icon in Chrome and click Allow next to “${name}”.${code} Then call browser_status again. The request shows in the popup for up to 10 minutes after each browser_status call, and Chrome keeps only the 5 newest: if the user can't find it, call browser_status again to show it again and have them reopen the popup. When pairing several machines, pair them one at a time.${kept}`)
   }
   // Still on the old shared key: say how to move off it, without stopping the thread.
   if (client.kind === 'legacy' && s.address) {

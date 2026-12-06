@@ -204,6 +204,13 @@ check('a denied machine is told so, and to stop asking', denied.paired === false
   const legacy = createClient(setupKey)
   const ls = await legacy.request(T, '/status')
   check('the old shared key still reads tabs after the update', ls.extension_connected === true && ls.tabs?.length === 1 && ls.machine?.kind === 'legacy', ls)
+  // Read only on the old key: its plugins still see the tab's own setting, so they try, and Chrome's
+  // refusal names the machine's grant rather than sending the user to the tab's.
+  await message({ action: 'machineAccess', id: 'legacy', access: 'read' })
+  const lr = await legacy.request(T, '/status')
+  const lclick = await legacy.call(T, 'click', { tab: tab2, ref: 'e1' })
+  check('the old key on Read only keeps the tab\'s own setting, and Chrome names the grant', lr.tab?.allow_actions === true && /read Amp tabs but not change them/.test(lclick.error ?? ''), { tab: lr.tab, lclick })
+  await message({ action: 'machineAccess', id: 'legacy', access: 'act' })
   process.env.AMP_BROWSER_BRIDGE_HOME = join(process.env.E2E_HOME!, 'old-runner')
   process.env.BROWSER_BRIDGE_KEY = setupKey
   const up = await status()
