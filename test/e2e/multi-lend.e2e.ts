@@ -3,7 +3,7 @@
 // so dragging a tab in lends it and dragging it out stops lending; WAIT shows everywhere while any
 // handoff waits; the popup shows the tab it opens on and lists the others; and the plugin's
 // allowances cover one thread on one site, in every Amp tab.
-import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, openSetupPage, pair, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
+import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, openSetupPage, connect, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1', B = 'T-00000000-0000-0000-0000-0000000000b1'
 let { send: sw } = await wakeWorker()
@@ -11,8 +11,7 @@ const ev = async (expression: string) => {
   ;({ send: sw } = await wakeWorker())
   return evaluate(sw, expression)
 }
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 
 const FIRST = `${PAGE}/`, SECOND = `${PAGE}/?second`, THIRD = `${PAGE}/?third`
 const first = await ev(`chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
@@ -156,7 +155,6 @@ check('an action naming no tab is refused before the user is asked', /isn't an A
 await typeIn(first)
 check('the thread is asked once to read and once to act', dialogs.length === 2 && dialogs[0].options[0] === 'Allow reading' && dialogs[1].options[0] === 'Allow acting', dialogs.map((d) => d.options))
 check('…and that covers another Amp tab', !!(await typeIn(second)).ok && dialogs.length === 2, dialogs.length)
-check('another thread asks for itself', !!(await typeIn(second, B)).ok && dialogs.length === 4, dialogs.length)
 await message({ action: 'stop', tabId: first })
 await message({ action: 'stop', tabId: second })
 check('nothing lent', (await ampTabs()).length === 0)

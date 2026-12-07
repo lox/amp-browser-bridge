@@ -2,7 +2,7 @@
 // green Amp group next to the lent tab, page tools in them, shared by every thread, a handoff in one
 // ended from the popup, idle close by the extension's own alarm, turning it off, and tabs that
 // become the user's.
-import { PAGE, api, call, check, done, evaluate, message, openPopup, pair, refOf, shot, until, wakeWorker } from './lib'
+import { PAGE, api, call, check, done, evaluate, message, openPopup, connect, refOf, shot, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
 const IDLE_MS = 10 * 60_000 // AGENT_TAB_IDLE_MS in extension/background.js
@@ -23,8 +23,7 @@ async function sweep() {
   await ev(`chrome.alarms.create('close-idle-agent-tabs', {periodInMinutes: 1})`)
 }
 
-await pair()
-check('extension pairs', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 
 // Off by default: nothing opens.
 const before = await ev(`chrome.tabs.query({}).then(t => t.length)`)

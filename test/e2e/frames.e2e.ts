@@ -1,12 +1,11 @@
 // Pages embed forms, consent banners and widgets in iframes, from their own site or another (a
 // separate process). Snapshots must read inside them, and actions must land there and nowhere else.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, restartWorker, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const CROSS = 'http://localhost:8765'
 let { send: sw } = await wakeWorker()
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 await page('Page.navigate', { url: `${PAGE}/frames.html` })
 await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')

@@ -1,12 +1,11 @@
 // Tabs Amp opens where Chrome won't let the extension in: Web Store URLs, a redirect into the Web
 // Store and downloads. A failed open_tab must not leave a tab behind that the agent can't see.
-import { PAGE, api, call, check, done, evaluate, message, pair, until, wakeWorker } from './lib'
+import { PAGE, api, call, check, done, evaluate, message, connect, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
 const ev = (e: string) => evaluate(sw, e)
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 await message({ action: 'openTabs', enabled: true })
 const count = (): Promise<number> => ev('chrome.tabs.query({}).then(t => t.length)')
 const agentTabs = async () => ((await api('/status', A)).tabs as { tab: number; opened_by_amp: boolean }[]).filter((t) => t.opened_by_amp)
