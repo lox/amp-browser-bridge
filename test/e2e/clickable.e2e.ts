@@ -1,6 +1,6 @@
 // Many apps draw controls as plain divs with a click handler or a pointer cursor and no role. A
 // snapshot must give those a ref, named by their text, without turning every container into one.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()

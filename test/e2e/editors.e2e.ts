@@ -1,7 +1,7 @@
 // Code editors (CodeMirror 5 and 6 here; Ace and Monaco hide theirs too) draw their text over an input of
 // their own that they hide, as on Buildkite's policy editor. browser_type and browser_fill must replace the whole
 // text through it, and refuse what they can't type into instead of reporting success.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
@@ -9,7 +9,7 @@ await connect()
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 const url = `${PAGE}/editors.html`
 await page('Page.navigate', { url })
-check('the editors load', await until(async () => (await evaluate(page, `Object.keys(editors).length`)) === 3, 150), await evaluate(page, `Object.keys(editors)`))
+if (!(await until(async () => (await evaluate(page, `Object.keys(editors).length`)) === 3, 150))) throw new Error('editors did not load')
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${url}'}).then(t => t[0].id)`)
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(url)
@@ -58,10 +58,10 @@ for (const [ed, name, label] of editors) {
 }
 
 {
-  // A transparent <input> over slots drawn by the page is an ordinary field, not an editor.
+  // A transparent <input> over slots drawn by the page is an ordinary field, not an editor, and hides its one-time code.
   const ref = refOf(await snapshot(), /textbox "Code"$/)
   const r = await call(A, 'fill', { ref, value: '123456' })
-  check('a transparent one-time-code input fills as a field', r.result?.filled === ref && (await evaluate(page, `document.getElementById('code').value`)) === '123456', r)
+  check('a transparent one-time-code input fills as a field and hides its secret value', r.result?.filled === ref && r.result.value === '(hidden: 6 characters)' && !JSON.stringify(r).includes('123456') && (await evaluate(page, `document.getElementById('code').value`)) === '123456', r)
 }
 
 {

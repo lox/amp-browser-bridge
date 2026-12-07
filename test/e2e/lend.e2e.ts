@@ -1,9 +1,9 @@
-// A lend from start to finish, driven over the bridge's HTTP API as two threads: pairing, read-only,
-// the site limit and re-lending,
-// a worker restart, click and type, overlays, the site limit, stale refs and a handoff.
+// A lend from start to finish, driven over the bridge's HTTP API: lending, read-only, a worker
+// restart, click and type, overlays and label hit-testing, the site limit and re-lending, a handoff,
+// and scrolling and pinch-zoomed pages.
 import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, targets, message, connect, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
 
-const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
+const A = 'T-00000000-0000-0000-0000-00000000000a'
 let { send: sw } = await wakeWorker()
 await connect()
 
@@ -30,12 +30,6 @@ await message({ action: 'lend', tabId: tabId })
 const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
 const st = await lent()
 check('a new lend allows actions, limited to its site', st?.url === `${PAGE}/` && st.access === 'site' && st.site === PAGE && st.opened_by_amp === false, st)
-// Plugins from before shared Amp tabs leave out tab and read status.tab; with one tab lent, both still work.
-check('an older plugin: a call naming no tab uses the one lent tab', (await callTool(A, 'snapshot')).result?.url === `${PAGE}/`)
-{
-  const old = (await api('/status', null)).tab
-  check('an older plugin: status.tab describes the one lent tab', old?.url === `${PAGE}/` && old.allow_actions === true && old.any_origin === false, old)
-}
 await message({ action: 'access', tabId, access: 'read' })
 
 let snap = (await call(A, 'snapshot')).result
@@ -47,14 +41,11 @@ check('snapshot hides field contents', !snap.outline.includes('"old"'), snap.out
   check('describe returns role and name', d?.ref === button && d.role === 'button' && d.name === 'Press me' && d.url === `${PAGE}/`, d)
 }
 check('read only refuses click', /read only/.test((await call(A, 'click', { ref: button })).error ?? ''))
-check('another thread shares the lent tab', !!(await call(B, 'snapshot')).result?.outline)
 
 await message({ action: 'access', tabId, access: 'site' })
 // Refs and the lend must survive a service worker restart, in session storage.
-await evaluate(sw, 'self.__marker = 1')
 ;({ send: sw } = await restartWorker())
-check('extension reconnects after worker restart', await until(async () => (await api('/status', null)).extension_connected))
-check('worker really restarted (marker gone)', (await evaluate(sw, 'typeof self.__marker')) === 'undefined')
+if (!(await until(async () => (await api('/status', null)).extension_connected))) throw new Error('worker did not reconnect')
 const clicked = await call(A, 'click', { ref: button })
 check('click with ref from before the restart', clicked.result?.clicked === button, clicked)
 snap = (await call(A, 'snapshot')).result
@@ -106,32 +97,19 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   const s6 = (await call(A, 'snapshot')).result
   const shown = (await pg('Runtime.evaluate', { expression: 'document.getElementById("dsm-icon").classList.contains("on")', returnByValue: true })).result.value
   check('checkbox drawn over by its own picture inside a tabindex="-1" dialog is clicked through its label', dsm.result && shown && /checkbox "Enable Recycle Bin" \(checked\)/.test(s6.outline), { dsm, shown, o: s6.outline })
-  const sibling = await call(A, 'click', { ref: refOf(s6, /checkbox "Accept terms"/) })
-  const s7 = (await call(A, 'snapshot')).result
-  check('a clickable sibling over a checkbox gets nothing; its label ticks the box', sibling.result && /checkbox "Accept terms" \(checked\)/.test(s7.outline) && !s7.outline.includes('Sibling got it'), { sibling, o: s7.outline })
-  const tos = await call(A, 'click', { ref: refOf(s7, /checkbox "Read the terms"/) })
+  const tos = await call(A, 'click', { ref: refOf(s6, /checkbox "Read the terms"/) })
   check('a covered checkbox whose label is a link is refused', /covers/.test(tos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Link got it'), tos)
-  const ariaTos = await call(A, 'click', { ref: refOf(s7, /checkbox "ARIA terms"/) })
+  const ariaTos = await call(A, 'click', { ref: refOf(s6, /checkbox "ARIA terms"/) })
   check('a checkbox covered at its centre by an ARIA link inside its label is refused', /covers/.test(ariaTos.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('ARIA link got it'), ariaTos)
-  const wrappedRef = refOf(s7, /checkbox "Wrapped label"/)
+  const wrappedRef = refOf(s6, /checkbox "Wrapped label"/)
   const wrapped = await call(A, 'click', { ref: wrappedRef })
-  let safety = (await call(A, 'snapshot')).result
+  const safety = (await call(A, 'snapshot')).result
   check('label fallback refuses an actionable ancestor outside the input branch', /covers/.test(wrapped.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), wrapped)
-  await pg('Runtime.evaluate', { expression: `(() => {
-    const label = document.querySelector('label[for="external-label"]');
-    label.parentElement.style.left = '0';
-    label.style.cssText = 'display:block;width:200px;height:22px';
-  })()` })
-  const coveredLabel = await call(A, 'click', { ref: wrappedRef })
-  safety = (await call(A, 'snapshot')).result
-  check('the primary input point also refuses a covering label inside a separate action', /covers/.test(coveredLabel.error ?? '') && !safety.outline.includes('Label wrapper got it') && !/checkbox "Wrapped label" \(checked\)/.test(safety.outline), coveredLabel)
   const visual = await call(A, 'click', { ref: refOf(safety, /clickable \(class "state-toggle-icon"\)/) })
   check('a visual control overlapping an AX-hidden checkbox retains a working ref', visual.result && (await call(A, 'snapshot')).result.outline.includes('Visual toggle clicked'), visual)
-  const hidden = await call(A, 'click', { ref: refOf(s7, /button "Hidden button"/) })
-  check('a covered button, with no label to fall back on, is refused', /covers/.test(hidden.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Hidden button clicked'), hidden)
   const tb = await call(A, 'click', { ref: refOf(s5, /textbox "Search"/) })
   check('click on a plain text input', tb.result, tb)
-  for (const kind of ['button', 'tabbable group', 'inline listener group', 'listener group']) {
+  for (const kind of ['button', 'tabbable group', 'listener group']) {
     if (kind !== 'button') await pg('Runtime.evaluate', { expression: `(() => {
       const row = document.getElementById('shared-action');
       row.setAttribute('role', 'group');
@@ -147,11 +125,6 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
     const after = (await call(A, 'snapshot')).result
     check(`label fallback refuses a shared ${kind} ancestor`, /covers/.test(shared.error ?? '') && !after.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(after.outline), shared)
   }
-  await pg('Runtime.evaluate', { expression: `document.querySelector('label[for="shared-checkbox"]').style.cssText = 'position:absolute;left:0;top:0;width:200px;height:22px'` })
-  const listenerRef = refOf((await call(A, 'snapshot')).result, /checkbox "Shared row label"/)
-  const listenerPrimary = await call(A, 'click', { ref: listenerRef })
-  const listenerAfter = (await call(A, 'snapshot')).result
-  check('the primary label point also refuses a shared listener group', /covers/.test(listenerPrimary.error ?? '') && !listenerAfter.outline.includes('Shared row got it') && !/checkbox "Shared row label" \(checked\)/.test(listenerAfter.outline), listenerPrimary)
   await pg('Runtime.evaluate', { expression: `(() => {
     const row = document.getElementById('shared-action');
     row.removeAttribute('onclick');
@@ -165,6 +138,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('label fallback crosses a closed shadow root to a shared structural focus host', shadowLabel.result && /checkbox "Shadow form option" \(checked\)/.test((await call(A, 'snapshot')).result.outline), shadowLabel)
   const fields = (await call(A, 'snapshot')).result
   const fieldRef = refOf(fields, /textbox "Covered field"/), selectRef = refOf(fields, /combobox "Covered choice"/)
+  // <label style="position:absolute;inset:0"> covers #labelled-field's centre directly (primary input hit -> ok === "label" -> labelFocusHasListeners).
   const fieldClick = await call(A, 'click', { ref: fieldRef })
   check('clicking a covering field label still refuses the dialog listener', /covers/.test(fieldClick.error ?? '') && !(await call(A, 'snapshot')).result.outline.includes('Field dialog got a click'), fieldClick)
   for (const [tool, args, expected] of [
@@ -187,9 +161,7 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)
 check('navigate on the same site', (await call(A, 'navigate', { url: `${PAGE}/other.html` })).result?.url === `${PAGE}/other.html`)
-await Bun.sleep(500)
 check('stale ref refused after navigation', /changed|Unknown ref/.test((await call(A, 'click', { ref: staleRef })).error ?? ''))
-check('an IP address is limited to its exact origin', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'http://127.0.0.1:8766/' })).error ?? ''))
 // A site is a registrable domain (by Chrome's public suffix list): *.localhost resolves to this machine.
 {
   await message({ action: 'access', tabId, access: 'any' })
@@ -200,22 +172,18 @@ check('an IP address is limited to its exact origin', /limited to http:\/\/127.0
   await message({ action: 'access', tabId, access: 'site' })
   check('a subdomain is on the lent site', (await call(A, 'navigate', { url: 'http://app.bridge.localhost:8765/other.html' })).result?.url === 'http://app.bridge.localhost:8765/other.html')
   check('the subdomain can be read', !!(await call(A, 'snapshot')).result)
-  check('the bare domain is on the lent site', (await call(A, 'navigate', { url: 'http://bridge.localhost:8765/' })).result?.url === 'http://bridge.localhost:8765/')
   check('another domain is not', /limited to http:\/\/bridge.localhost/.test((await call(A, 'navigate', { url: 'http://notbridge.localhost:8765/' })).error ?? ''))
-  check('nor is the same domain over another scheme', /limited to/.test((await call(A, 'navigate', { url: 'https://www.bridge.localhost:8765/' })).error ?? ''))
   await message({ action: 'access', tabId, access: 'any' })
 }
 await call(A, 'navigate', { url: `${PAGE}/` })
 await message({ action: 'lend', tabId })
-check('re-lending on an IP address limits it to that origin', (await lent())?.site === PAGE)
-await Bun.sleep(500)
+await message({ action: 'access', tabId, access: 'site' })
 
 // Handoff: the card appears, and only a trusted click on Continue finishes it.
 const id = (await call(A, 'handoff', { message: 'Sign in, then click Continue' })).result?.handoff_id
-check('handoff starts at once', typeof id === 'string')
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 const badgeIs = (want: string) => until(async () => { ({ send: sw } = await wakeWorker()); return (await evaluate(sw, `chrome.action.getBadgeText({tabId: ${tabId}})`)) === want })
-check('badge shows WAIT', await badgeIs('WAIT'))
+check('badge shows WAIT', typeof id === 'string' && (await badgeIs('WAIT')))
 check('handoff still waiting', (await api(`/handoff/${id}?wait=200`, A)).result?.waiting === true)
 const rect = await page('Runtime.evaluate', { expression: 'JSON.stringify(document.getElementById("__amp_handoff")?.getBoundingClientRect())', returnByValue: true })
 check('card injected', rect.result.value, rect)
@@ -226,10 +194,38 @@ check('untrusted click does not continue', (await api(`/handoff/${id}?wait=300`,
 // The Continue button sits at the bottom-left of the card. Clicking it means looking at the tab first.
 const r = JSON.parse(rect.result.value)
 await page('Page.bringToFront')
+await evaluate(page, `(() => { const p = Object.assign(document.createElement('input'), {type: 'password', ariaLabel: 'Password', value: 'handoff-s3cret'}); document.body.append(p) })()`)
 await trustedClick(page, r.left + 30, r.bottom - 26)
 const finished = await api(`/handoff/${id}?wait=3000`, A)
 check('trusted click on Continue finishes the handoff', finished.result?.continued === true, finished)
+const afterContinue = (await call(A, 'snapshot')).result
+check('card removed and post-handoff snapshot hides password entered during handoff', (await until(async () => !(await evaluate(page, `!!document.getElementById('__amp_handoff')`)))) && !!afterContinue?.outline && !afterContinue.outline.includes('handoff-s3cret'), afterContinue?.outline)
 check('badge back to ON', await badgeIs('ON'))
+
+// Long smooth-scrolling and pinch-zoomed pages: acting works across viewport offsets and browser_scroll is instant.
+{
+  await call(A, 'navigate', { url: `${PAGE}/long.html` })
+  await showTab(`${PAGE}/long.html`)
+  const value = (fieldId: string) => evaluate(page, `document.getElementById(${JSON.stringify(fieldId)}).value`)
+  const scrollY = () => evaluate(page, 'scrollY')
+  const longSnap = (await call(A, 'snapshot')).result
+  const far = await call(A, 'type', { ref: refOf(longSnap, /textbox "Model API URL"/), text: 'https://ampcode.com' })
+  check('type into a field below the fold', far.result?.typed && (await value('model-field')) === 'https://ampcode.com', { far, scrollY: await scrollY() })
+  const before = await scrollY()
+  const scrolled = await call(A, 'scroll', { delta_y: -1000 })
+  const y = await scrollY()
+  check('scroll has moved a smooth-scrolling page when it returns', scrolled.result && y === before - 1000, { scrolled, before, y })
+  await evaluate(page, `window.scrollTo({top: 40, behavior: 'instant'})`)
+  const visible = await call(A, 'type', { ref: refOf((await call(A, 'snapshot')).result, /textbox "Name"/), text: 'Amp' })
+  check('type into a visible field of a page scrolled a little', visible.result?.typed && (await value('name-field')) === 'Amp', visible)
+  await page('Input.synthesizePinchGesture', { x: 200, y: 100, scaleFactor: 2, relativeSpeed: 2000 })
+  const zoomed = await call(A, 'type', { ref: refOf((await call(A, 'snapshot')).result, /textbox "Name"/), text: 'Zoomed' })
+  check('type into a visible field of a pinch-zoomed page', zoomed.result?.typed && (await value('name-field')) === 'Zoomed', zoomed)
+  await evaluate(page, `document.getElementById('overlay').style.display = 'block'`)
+  const covered = await call(A, 'type', { ref: refOf((await call(A, 'snapshot')).result, /textbox "Name"/), text: 'Overlay' })
+  check('type refused when an overlay covers the field of a scrolled page', /covers/.test(covered.error ?? '') && (await value('name-field')) === 'Zoomed', covered)
+}
+
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)

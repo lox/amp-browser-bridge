@@ -14,7 +14,7 @@ x-build-ci-image: &build-ci-image >-
 x-e2e-step: &e2e-step
   label: ":chrome: e2e %n"
   depends_on: [ci-image, ci-image-main]
-  parallelism: 8
+  parallelism: 7
   image: *ci-image
   cancel_on_build_failing: true
   retry:

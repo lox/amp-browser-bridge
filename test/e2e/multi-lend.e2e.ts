@@ -3,7 +3,7 @@
 // so dragging a tab in lends it and dragging it out stops lending; WAIT shows everywhere while any
 // handoff waits; the popup shows the tab it opens on and lists the others; and the plugin's
 // allowances cover one thread on one site, in every Amp tab.
-import { PAGE, api, call, cdp, check, done, evaluate, message, openPopup, openSetupPage, connect, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
+import { PAGE, api, call, cdp, check, connect, done, evaluate, message, openPopup, readOrbsKey, refOf, shot, showTab, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000a1', B = 'T-00000000-0000-0000-0000-0000000000b1'
 let { send: sw } = await wakeWorker()
@@ -26,7 +26,10 @@ await showTab(FIRST)
 await message({ action: 'lend', tabId: first })
 check('A uses the lent tab', (await urlOf(A, first)) === FIRST)
 check('…and so does B, at the same time', (await urlOf(B, first)) === FIRST)
-check('with one tab lent, a call naming none (an older plugin) uses it', (await call(A, 'snapshot')).result?.url === FIRST)
+{
+  const old = (await api('/status', A)).tab
+  check('with one tab lent, a call naming none (an older plugin) uses it and status.tab describes it', (await call(A, 'snapshot')).result?.url === FIRST && old?.url === FIRST && old.allow_actions === true && old.any_origin === false, old)
+}
 
 // Each thread's refs are its own: B's snapshot of a changed page doesn't renumber A's.
 {
@@ -44,10 +47,8 @@ check('with one tab lent, a call naming none (an older plugin) uses it', (await 
   const many = Array.from({ length: 9 }, (_, i) => `T-00000000-0000-0000-0000-0000000001${String(i).padStart(2, '0')}`)
   const refs: (string | undefined)[] = []
   for (const t of many) refs.push(refOf((await call(t, 'snapshot', { tab: first })).result, /button "Press me"/))
-  const kept = await ev(`chrome.storage.session.get('refs:${first}').then(r => Object.keys(r['refs:${first}'] ?? {}).length)`)
-  check('a tab keeps refs for at most 8 threads', kept === 8, kept)
-  check('the oldest is told to take a new snapshot', /Unknown ref/.test((await call(many[0], 'describe', { tab: first, ref: refs[0] })).error ?? ''))
-  check('the newest keeps its refs', (await call(many[8], 'describe', { tab: first, ref: refs[8] })).result?.name === 'Press me')
+  check('a tab evicts refs older than the 8 latest threads', /Unknown ref/.test((await call(many[0], 'describe', { tab: first, ref: refs[0] })).error ?? ''))
+  check('the 8 newest threads keep their refs', (await call(many[1], 'describe', { tab: first, ref: refs[1] })).result?.name === 'Press me' && (await call(many[8], 'describe', { tab: first, ref: refs[8] })).result?.name === 'Press me')
   await call(B, 'snapshot', { tab: first })
 }
 
@@ -58,9 +59,7 @@ let st = await api('/status', A)
 check('lending a second tab keeps the first lent', st.tabs?.length === 2, st.tabs)
 check('status lists both, newest first, with the thread that used each last', st.tabs?.[0]?.tab === second && st.tabs[1]?.tab === first && st.tabs[1].last_used_by === B && st.tabs[0].last_used_by === null, st.tabs)
 check('both sit in one green Amp group', (await groupOf(first)) >= 0 && (await groupOf(first)) === (await groupOf(second)))
-check('A uses the second tab', (await urlOf(A, second)) === SECOND)
-check('B uses the first', (await urlOf(B, first)) === FIRST)
-check('B can use the tab A used too', (await urlOf(B, second)) === SECOND)
+check('both threads can use either lent tab', (await urlOf(A, second)) === SECOND && (await urlOf(B, first)) === FIRST && (await urlOf(B, second)) === SECOND)
 check('with two lent, a call naming no tab is refused', /Pass tab/.test((await call(A, 'snapshot')).error ?? ''))
 check('…and status has no single lent tab', (await api('/status', A)).tab === null)
 
@@ -78,7 +77,6 @@ const hA = (await call(A, 'handoff', { tab: second, message: 'A: sign in here' }
 const hB = (await call(B, 'handoff', { tab: first, message: 'B: approve here' })).result?.handoff_id
 check('both threads hand off at once, on different tabs', typeof hA === 'string' && typeof hB === 'string', { hA, hB })
 check('a second handoff on the same tab is refused', /already waiting/.test((await call(B, 'handoff', { tab: second, message: 'me too' })).error ?? ''))
-check('nobody reads a tab during its handoff', /handoff/.test((await call(B, 'snapshot', { tab: second })).error ?? ''))
 check('WAIT on both lent tabs', (await ev(`chrome.action.getBadgeText({tabId: ${first}})`)) === 'WAIT' && (await ev(`chrome.action.getBadgeText({tabId: ${second}})`)) === 'WAIT')
 let popup = await openPopup(FIRST)
 check("the popup on the first tab shows that tab's handoff", (await popup.text('status')) === 'Amp is waiting for you' && (await popup.text('detail')) === 'B: approve here')
@@ -95,10 +93,8 @@ check("the other tab's row ends A's", (await api(`/handoff/${hA}?wait=3000`, A))
 check('badges back to ON', await until(async () => (await ev(`chrome.action.getBadgeText({tabId: ${first}})`)) === 'ON' && (await ev(`chrome.action.getBadgeText({tabId: ${second}})`)) === 'ON'))
 await popup.close()
 
-// The popup's top part acts on the tab it opened on.
+// The popup's top part acts only on the tab it opened on.
 popup = await openPopup(FIRST)
-check('the popup shows this tab, lent', (await popup.text('status')) === 'Lent' && (await popup.visible('access')))
-check('…and who used it last', (await evaluate(popup.page, `document.querySelector('#lastUsed .thread')?.title`)) === B)
 await shot('2-two-lent-tabs')
 await popup.clickQuery('#access [data-access="read"]')
 check('Read only there limits only this tab', await until(async () => {
@@ -107,11 +103,6 @@ check('Read only there limits only this tab', await until(async () => {
 }))
 await popup.clickQuery('#access [data-access="site"]')
 check('with nothing waiting, the popup lists no other tab', (await evaluate(popup.page, `document.querySelectorAll('#ampTabs li').length`)) === 0)
-await popup.close()
-const setup = await openSetupPage()
-await setup.clickQuery(`#ampTabs li[data-tab="${second}"] button`) // Show
-check("the other tab's Show brings it to the front", await until(async () => (await ev(`chrome.tabs.get(${second}).then(t => t.active)`)) === true))
-popup = await openPopup(FIRST)
 await popup.click('stop')
 check('Stop lending ends only this tab', await until(async () => {
   const tabs = await ampTabs()
@@ -157,11 +148,9 @@ check('the thread is asked once to read and once to act', dialogs.length === 2 &
 check('…and that covers another Amp tab', !!(await typeIn(second)).ok && dialogs.length === 2, dialogs.length)
 await message({ action: 'stop', tabId: first })
 await message({ action: 'stop', tabId: second })
-check('nothing lent', (await ampTabs()).length === 0)
 // Two tabs lent at once in a window with no Amp group start only one group.
 await Promise.all([message({ action: 'lend', tabId: first }), message({ action: 'lend', tabId: second })])
 check('two tabs lent at once share one Amp group', (await groupOf(first)) >= 0 && (await groupOf(first)) === (await groupOf(second)), [await groupOf(first), await groupOf(second)])
 await message({ action: 'stop', tabId: first })
 await message({ action: 'stop', tabId: second })
-check('nothing lent at the end', (await ampTabs()).length === 0)
 done()

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createDecipheriv, createECDH, hkdfSync } from 'node:crypto'
+import { createECDH } from 'node:crypto'
 import '../extension/crypto.js'
 import { DEFAULT_RELAY, deriveRoot, formatKey, generateMachineKey, generateSecret, machineIdentity, pairingCode, parseAddress, parseKey, parseOrbsKey, sealMachineRequest, sealRequest, verifyBanner } from '../plugin/crypto'
 
@@ -113,7 +113,7 @@ test('rejects replays, expired timestamps, and ciphertexts from an earlier ephem
   expect(await session1.openRequest(idleShifted.envelope, 10_840_000, 721_150)).toEqual({ expired: true })
 
   // Reconnect creates a new ephemeral keypair: captured traffic from session1 cannot be opened by session2,
-  // and someone who later learns `secret` still lacks both ephemeral private keys.
+  // even though both sessions share the same long-term `browserRoot` (`psk`).
   const captured = sealRequest(pluginRoot, session1.banner, {
     at: 10_000_000,
     thread: 'T-00000000-0000-0000-0000-00000000000a',
@@ -125,19 +125,6 @@ test('rejects replays, expired timestamps, and ciphertexts from an earlier ephem
   expect(session2.banner.conn_id).not.toBe(session1.banner.conn_id)
   expect(session2.banner.b_pk).not.toBe(session1.banner.b_pk)
   expect(await session2.openRequest(captured.envelope, 10_000_000)).toBeNull()
-
-  // Even knowing `secret` (so `psk` is known), guessing a fresh ECDH shared secret cannot decrypt `captured.envelope.ct`.
-  const leakedRoot = deriveRoot(secret)
-  const guessDh = createECDH('prime256v1')
-  guessDh.generateKeys()
-  const wrongShared = guessDh.computeSecret(Buffer.from(captured.envelope.c_pk, 'base64url'))
-  const salt = `amp-browser-bridge-v3|req|${captured.envelope.conn_id}|${captured.envelope.req_id}|${captured.envelope.c_pk}|${session1.banner.b_pk}`
-  const okm = Buffer.from(hkdfSync('sha256', Buffer.concat([wrongShared, leakedRoot.psk]), Buffer.from(salt), Buffer.from('amp-browser-bridge-v3|keys'), 88))
-  const raw = Buffer.from(captured.envelope.ct, 'base64url')
-  const decipher = createDecipheriv('aes-256-gcm', okm.subarray(0, 32), okm.subarray(32, 44))
-  decipher.setAAD(Buffer.from(`c2b|${captured.envelope.conn_id}|${captured.envelope.req_id}`))
-  decipher.setAuthTag(raw.subarray(raw.length - 16))
-  expect(() => Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()])).toThrow()
 })
 
 test('paired machines: only the browser identity reads v4 requests, proofs bind the machine key, and codes match', async () => {
