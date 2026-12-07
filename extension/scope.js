@@ -30,3 +30,18 @@ export function onLentSite(lend, raw) {
   if (!lend.domain) return url.origin === lend.site;
   return url.protocol === new URL(lend.site).protocol && (url.hostname === lend.domain || url.hostname.endsWith(`.${lend.domain}`));
 }
+
+/** Refuses unless the tab's page is on the site it was lent on; every read and action checks this first. */
+export function requireOnSite(lend, raw) {
+  if (!onLentSite(lend, raw)) throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow any site.`);
+}
+
+/**
+ * Refuses a URL Amp may not load: one that isn't HTTP(S), a Chrome Web Store page, or, given the
+ * tab's lend, a page off the site the tab is limited to.
+ */
+export function requireLoadable(url, lend = null) {
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
+  if (isWebStore(url)) throw new Error(WEB_STORE);
+  if (lend && !onLentSite(lend, url.href)) throw new Error(`This tab is limited to ${lend.site}. Ask the user to allow any site in the extension popup.`);
+}

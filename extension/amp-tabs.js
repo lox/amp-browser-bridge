@@ -1,7 +1,7 @@
 // Amp tabs: the tabs the user lent and the tabs Amp opened, their records, the green Amp group,
 // lending, opening, closing and ending them, and the toolbar badge.
 import {session, withStateLock} from "./store.js";
-import {WEB_STORE, isWebStore} from "./scope.js";
+import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
 import {attach, cdp, thaw} from "./cdp.js";
 import {liveRequests} from "./machines.js";
 import {finishHandoff, getHandoffs} from "./handoff.js";
@@ -270,8 +270,7 @@ export async function stop(tabId) {
 export async function openTab(thread, raw, effects) {
   if (!await openingAllowed()) throw new Error("The user hasn't let Amp open tabs. Ask them to turn on \"Let Amp open tabs\" in the extension popup, or to lend a tab.");
   const url = new URL(raw);
-  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
-  if (isWebStore(url)) throw new Error(WEB_STORE);
+  requireLoadable(url);
   const win = await chrome.windows.getLastFocused({windowTypes: ["normal"]});
   await effects.admit();
   effects.sent = true;

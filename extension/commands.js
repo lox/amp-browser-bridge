@@ -1,6 +1,6 @@
 // Runs one tool call on an Amp tab: the tab's policy, the per-command bookkeeping, a timeout, and
 // the dispatch to each tool.
-import {WEB_STORE, isWebStore, onLentSite} from "./scope.js";
+import {WEB_STORE, isWebStore, requireOnSite} from "./scope.js";
 import {attach, thaw, wake} from "./cdp.js";
 import {MUTATING} from "./machines.js";
 import {badge, closeAmpTab, getAmpTabs, openTab, running, stillAmp, updateAmpTabs} from "./amp-tabs.js";
@@ -112,9 +112,7 @@ async function execute(thread, lend, tool, args, effects) {
   // no input, which could also land on the card's Continue button as a trusted click.
   if ((await getHandoffs())[lend.tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return, or call it again if it failed; browser_status shows whether the user continued.");
   const tab = await chrome.tabs.get(lend.tabId);
-  if (!onLentSite(lend, tab.url)) {
-    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow any site.`);
-  }
+  requireOnSite(lend, tab.url);
   switch (tool) {
     case "snapshot": return withChallenge(lend, await snapshot(target, lend, tab), 0);
     case "describe": return describe(target, lend, tab, args.ref, args.x, args.y);

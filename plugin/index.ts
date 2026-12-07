@@ -259,15 +259,14 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
       throw new Error('navigate needs an absolute http(s) URL.')
     }
     // The extension refuses these too; say so before asking the user to approve.
-    if (url.hostname === 'chromewebstore.google.com' || (url.hostname === 'chrome.google.com' && /^\/webstore(\/|$)/.test(url.pathname))) {
+    if (isWebStore(url)) {
       throw new Error("Chrome never lets extensions control Chrome Web Store pages (chromewebstore.google.com and chrome.google.com/webstore), so Amp can't open or use this page, now or on a retry. Ask the user to do this step in Chrome by hand.")
     }
     // The extension refuses other schemes on every tab, so no access setting would help.
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('navigate needs an absolute http(s) URL.')
     // The extension refuses another site on a tab limited to one; say so before asking the user.
-    if (tab?.access === 'site' && tab.domain != null) {
-      const on = tab.domain ? url.protocol === new URL(tab.site).protocol && (url.hostname === tab.domain || url.hostname.endsWith(`.${tab.domain}`)) : url.origin === tab.site
-      if (!on) throw new Error(`Tab ${tab.tab} is limited to ${tab.site}. Ask the user to choose Any site for it in the extension popup.`)
+    if (tab?.access === 'site' && tab.domain != null && !onTabSite(tab, url)) {
+      throw new Error(`Tab ${tab.tab} is limited to ${tab.site}. Ask the user to choose Any site for it in the extension popup.`)
     }
   } else {
     // Without a ref (press on whatever has focus), describe returns only the page's URL.
@@ -321,6 +320,19 @@ async function approve(amp: PluginAPI, client: BridgeClient, ctx: PluginToolCont
   })
   if (answer === ACT) grants.set(key, 'act')
   else throw new Error('The user denied this browser action.')
+}
+
+// ---- Site scope ----
+//
+// Copies of extension/scope.js, so the plugin refuses before asking the user what the extension
+// would refuse anyway. test/scope.test.ts runs both on the same cases to keep them in step.
+
+/** Whether a URL is a Chrome Web Store page, which Chrome never lets an extension control. */
+export const isWebStore = (url: URL) => url.hostname === 'chromewebstore.google.com' || (url.hostname === 'chrome.google.com' && /^\/webstore(\/|$)/.test(url.pathname))
+
+/** Whether a URL is on an Amp tab's site: its scheme and registrable domain, or exactly its origin when it has no domain. */
+export function onTabSite(tab: { site: string; domain?: string }, url: URL): boolean {
+  return tab.domain ? url.protocol === new URL(tab.site).protocol && (url.hostname === tab.domain || url.hostname.endsWith(`.${tab.domain}`)) : url.origin === tab.site
 }
 
 // ---- Bot challenges ----
