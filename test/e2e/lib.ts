@@ -108,7 +108,7 @@ export async function connect() {
   if (!(await until(async () => (await api('/status', null)).extension_connected))) throw new Error('the extension did not connect to the local reflector')
 }
 
-// background.js is a module, so its functions aren't reachable here: evaluate only chrome.* and self.
+// The service worker is ES modules, so its functions aren't reachable here: evaluate only chrome.* and self.
 export async function wakeWorker(): Promise<{ send: Send; target: any }> {
   for (let i = 0; i < 60; i++) {
     await message({ action: 'state' }).catch(() => {})

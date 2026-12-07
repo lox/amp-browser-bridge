@@ -10,6 +10,20 @@ reflector (`relay/`) that let Amp threads across orbs and runners use one tab th
 - No tokens, setup keys or secrets in logs, source, tool results or screenshots.
 - Keep `README.md` current when setup, tools or security behaviour change.
 
+## Extension layout
+
+The service worker is plain ES modules in `extension/`, with no build step; `background.js` only
+wires up Chrome's listeners, the popup's messages and startup. Each module's header says what it owns:
+
+- `transport.js` (reflector socket, config, keys) → `machines.js` (who sent a request, pairing,
+  read/act grants) → `routes.js` (status, calls, handoff polls) → `commands.js` (one tool call on
+  one tab) → `input.js` (the tools).
+- `amp-tabs.js` (lent and opened tabs, the Amp group, badge), `handoff.js`, `bot-check.js`.
+- `scope.js` (site scope, Web Store; pure), `identity.js` (refs and the documents they were
+  read from), `snapshot.js`, `hittest.js`, `cdp.js` (DevTools commands, frames).
+- `page.js` holds functions that run inside the page via `fn.toString()`: they must not use
+  anything from module scope.
+
 ## Testing end to end
 
 Test every change to `extension/`, `plugin/` or `relay/` with `bun run e2e` before you hand it
@@ -20,8 +34,8 @@ fresh local reflector for each `test/e2e/*.e2e.ts`.
   whole-screen screenshots (tab strip, popup, setup page). Look at them for UI changes.
 - Drive the extension as a person does, with the helpers in `test/e2e/lib.ts`: `openPopup()` for
   the toolbar popup, `reloadExtension()` for Reload in `chrome://extensions`, `showTab()`,
-  `trustedClick()`, `message()` for popup actions with no button to click. `background.js` is a
-  module, so its functions can't be called from a test.
+  `trustedClick()`, `message()` for popup actions with no button to click. The service worker is
+  ES modules, so its functions can't be called from a test.
 - Add a check to the script that covers the behaviour, or a new script, rather than a one-off.
   Mark a check for a known bug with `known()`, never by loosening it.
 - Never set the user's real `BROWSER_BRIDGE_*` personal secrets or deploy `relay/` to production

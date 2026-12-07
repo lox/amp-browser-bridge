@@ -36,7 +36,7 @@ function icon(x: number, y: number, size: number, t: T) {
 const shadowDef = (t: T) => `<filter id="sh" x="-20%" y="-20%" width="140%" height="150%">
   <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="${t.shadow.slice(0, 7)}" flood-opacity="${t.dark ? 0.55 : 0.13}"/></filter>`;
 
-// The card the extension shows on the page during a handoff (background.js).
+// The card the extension shows on the page during a handoff (showCard in extension/page.js).
 function handoffCard(x: number, y: number, w: number, t: T, s = 1) {
   return `<g transform="translate(${x} ${y}) scale(${s})" filter="url(#sh)">
   <rect width="${w}" height="84" rx="10" fill="#111827" stroke="${t.dark ? "#475569" : "#111827"}"/>

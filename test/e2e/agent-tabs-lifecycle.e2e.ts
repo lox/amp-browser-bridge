@@ -5,7 +5,7 @@
 import { PAGE, api, call, check, done, evaluate, message, openPopup, connect, refOf, shot, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
-const IDLE_MS = 10 * 60_000 // AGENT_TAB_IDLE_MS in extension/background.js
+const IDLE_MS = 10 * 60_000 // AGENT_TAB_IDLE_MS in extension/amp-tabs.js
 let { send: sw } = await wakeWorker()
 const ev = async (expression: string) => {
   ;({ send: sw } = await wakeWorker())

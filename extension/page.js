@@ -1,0 +1,241 @@
+// Functions that run inside the page, through isolated() or Runtime.callFunctionOn, which send
+// their source with fn.toString(). They must not use anything from module scope: each one has to
+// work on its own, with only its arguments, `this` and the page's globals.
+
+export function scanGeneratedClasses() {
+  const out = [];
+  const seen = new Set();
+  const visitRules = (rules, isStyled) => {
+    for (const rule of rules || []) {
+      const css = rule.cssText || "";
+      if (isStyled) {
+        for (const m of css.matchAll(/data-styled\.g\d+\[id="([^"]+)"\](?:\s*\{\s*content:\s*"([^"]*)"\s*;?\s*\})?/g)) {
+          out.push(m[1]);
+          if (m[2]) for (const dyn of m[2].split(",")) if (dyn.trim()) out.push(dyn.trim());
+        }
+      }
+      const sel = rule.selectorText || "";
+      for (const m of sel.matchAll(/(?:[a-zA-Z0-9_*)\]]|::?[a-zA-Z-]+)\.(svelte-[a-z0-9]{1,8})\b/g)) {
+        out.push(m[1]);
+      }
+      if (rule.cssRules) visitRules(rule.cssRules, isStyled);
+      if (rule.styleSheet) visitSheet(rule.styleSheet);
+    }
+  };
+  const visitSheet = (sheet) => {
+    if (!sheet || seen.has(sheet)) return;
+    seen.add(sheet);
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      return;
+    }
+    visitRules(rules, !!sheet.ownerNode?.hasAttribute?.("data-styled"));
+  };
+  const visitRoot = (root) => {
+    for (const sheet of root.styleSheets || []) visitSheet(sheet);
+    for (const sheet of root.adoptedStyleSheets || []) visitSheet(sheet);
+    for (const el of root.querySelectorAll?.("*") || []) {
+      if (el.shadowRoot) visitRoot(el.shadowRoot);
+    }
+  };
+  visitRoot(document);
+  return out;
+}
+
+/** What a clickable ref's label comes from, read in the page to match `clickables` at action time. */
+export function clickableIdentity() {
+  const SKIP = new Set(["input", "textarea", "select", "script", "style", "noscript", "template"]);
+  const textOf = (n) => {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1) return "";
+    const ce = n.getAttribute("contenteditable");
+    if (n.getAttribute("aria-hidden") === "true" || n.hasAttribute("hidden") || (ce !== null && ce.trim().toLowerCase() !== "false")) return "";
+    const tag = (n.localName || "").toLowerCase();
+    if (tag === "img") return n.getAttribute("alt") || "";
+    return SKIP.has(tag) ? "" : [...n.childNodes].map(textOf).join(" ");
+  };
+  const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const own = norm(this.getAttribute("aria-label") || this.getAttribute("title"));
+  const text = norm(textOf(this)).slice(0, 500);
+  const cls = norm(this.getAttribute("class"));
+  return JSON.stringify([own.slice(0, 200), text, cls]);
+}
+
+export function syntheticStillVisible() {
+  if (!this.isConnected || this.closest?.("[inert], [aria-hidden='true'], [hidden]")) return false;
+  const style = getComputedStyle(this);
+  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) <= 0 || style.pointerEvents === "none") return false;
+  const r = this.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+/** Whether a node is a password or one-time-code field, whose value the fill tool hides. */
+export function isSecret() {
+  const tokens = (this.getAttribute?.("autocomplete") || "").toLowerCase().split(/\s+/);
+  return (this instanceof HTMLInputElement && this.type === "password") || ["one-time-code", "current-password", "new-password"].some((t) => tokens.includes(t));
+}
+
+export function hitMatchesPrimary(h) {
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
+  const label = h.closest?.("label");
+  if (label?.control !== this) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
+  // Shared structural focus containers may have tabindex=-1, but shared actions still intercept clicks.
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
+  }
+  return "label";
+}
+
+export function hitMatchesFallback(h) {
+  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  let insideThis = false;
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n === this) {
+      insideThis = true;
+      break;
+    }
+  }
+  if (insideThis) {
+    for (let n = h; n && n !== this; n = n.parentNode || n.host) {
+      if (n.matches?.(NESTED + ", [tabindex]")) return false;
+    }
+    return true;
+  }
+  const label = h.closest?.("label");
+  if (label?.control !== this) return false;
+  const ancestors = new Set();
+  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
+  // Label activation bubbles through shared ancestors too; only their structural focus is exempt.
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n.matches?.(NESTED)) return false;
+    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
+  }
+  return "label";
+}
+
+export function hasFocus() {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active === this;
+}
+
+export function inspectPointHit() {
+  for (let n = this; n; n = n.parentNode || n.host) {
+    if (n.id === "__amp_handoff") return {handoff: true};
+  }
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  if (!el) return {empty: true};
+  const elTag = (el.localName || "").toLowerCase();
+  if (elTag === "iframe" || elTag === "frame") return {unreachableFrame: true};
+  const CTRL = "button, a[href], input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+  let ctrl = el;
+  for (let n = el; n; n = n.parentNode || n.host) {
+    if (n.matches?.(CTRL)) {
+      ctrl = n;
+      break;
+    }
+  }
+  const SKIP = new Set(["input", "textarea", "select", "script", "style", "noscript", "template"]);
+  const safeText = (n) => {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1) return "";
+    const ce = n.getAttribute("contenteditable");
+    if (n.getAttribute("aria-hidden") === "true" || n.hasAttribute("hidden") || (ce !== null && ce.trim().toLowerCase() !== "false")) return "";
+    const t = (n.localName || "").toLowerCase();
+    if (t === "img") return n.getAttribute("alt") || "";
+    return SKIP.has(t) ? "" : [...n.childNodes].map(safeText).join(" ");
+  };
+  const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const cTag = (ctrl.localName || "").toLowerCase();
+  const explicitRole = norm(ctrl.getAttribute("role"));
+  let role = explicitRole;
+  if (!role) {
+    if (cTag === "button" || cTag === "summary") role = "button";
+    else if (cTag === "a" && ctrl.hasAttribute("href")) role = "link";
+    else if (cTag === "select") role = "combobox";
+    else if (cTag === "textarea") role = "textbox";
+    else if (cTag === "input") {
+      const type = (ctrl.type || "text").toLowerCase();
+      role = type === "checkbox" ? "checkbox" : type === "radio" ? "radio" : ["button", "submit", "reset"].includes(type) ? "button" : "textbox";
+    } else {
+      const ce = ctrl.getAttribute("contenteditable");
+      if (ce !== null && ce.trim().toLowerCase() !== "false") role = "textbox";
+      else {
+        const id = ctrl.id ? `#${ctrl.id.slice(0, 32)}` : "";
+        const cls = !id && typeof ctrl.className === "string" && ctrl.className.trim()
+          ? `.${ctrl.className.trim().split(/\s+/).slice(0, 2).join(".").slice(0, 40)}`
+          : "";
+        role = `<${cTag}${id || cls}>`;
+      }
+    }
+  }
+  let name = norm(ctrl.getAttribute("aria-label") || ctrl.getAttribute("title"));
+  if (!name) {
+    if (["input", "textarea", "select"].includes(cTag)) {
+      if (cTag === "input" && ["button", "submit", "reset"].includes((ctrl.type || "").toLowerCase())) {
+        name = norm(ctrl.value);
+      } else {
+        name = norm(ctrl.labels?.[0] ? safeText(ctrl.labels[0]) : "") || norm(ctrl.getAttribute("placeholder"));
+      }
+    } else {
+      name = norm(safeText(ctrl));
+    }
+  }
+  name = name.slice(0, 120);
+  const identity = JSON.stringify([cTag, ctrl.id || "", norm(ctrl.getAttribute("class")).slice(0, 120), role, name]);
+  return {role, name, identity};
+}
+
+/** Whether typing into a node changes it: an enabled, writable text field, contenteditable, or EditContext. */
+export function acceptsText() {
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
+    const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"];
+    return !this.disabled && !this.readOnly && !(this instanceof HTMLInputElement && NOT_TEXT.includes(this.type));
+  }
+  return this.isContentEditable || !!this.editContext;
+}
+
+/** An editor box's text, ignoring whitespace, which editors redraw. */
+export function editorText() {
+  return this.textContent.replace(/\s+/g, "");
+}
+
+/** Whether a point's hit is inside an editor's box, and not on a dialog or another control in it. */
+export function hitInEditor(h) {
+  const OTHER = "dialog, [role='dialog'], [role='alertdialog'], [aria-modal='true'], a[href], button, input, select, [role='button'], [role='link'], [role='menu'], [role='listbox']";
+  for (let n = h; n; n = n.parentNode || n.host) {
+    if (n === this) return true;
+    if (n.matches?.(OTHER)) return false;
+  }
+  return false;
+}
+
+// ---- Handoff ----
+// The card lives in the extension's isolated world inside a closed shadow root, and only a trusted
+// click counts, so the page can neither read the card nor fake the user's answer.
+
+export function showCard(message) {
+  document.getElementById("__amp_handoff")?.remove();
+  const host = document.createElement("div");
+  host.id = "__amp_handoff";
+  // A closed shadow root still reaches the accessibility tree; keep the card out of snapshots.
+  host.setAttribute("aria-hidden", "true");
+  host.style.cssText = "position:fixed;z-index:2147483647;right:16px;bottom:16px;";
+  const root = host.attachShadow({mode: "closed"});
+  root.innerHTML = `<div style="font:14px system-ui;background:#111827;color:#f9fafb;padding:14px 16px;border-radius:10px;box-shadow:0 8px 24px #0006;max-width:320px">
+    <div style="font-weight:600;margin-bottom:6px">Amp needs you</div><div class="m" style="margin-bottom:10px"></div>
+    <button style="font:inherit;background:#22c55e;border:0;border-radius:6px;padding:6px 12px;cursor:pointer">Continue</button></div>`;
+  root.querySelector(".m").textContent = message;
+  root.querySelector("button").addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    chrome.runtime.sendMessage({action: "continue"});
+    host.remove();
+  });
+  document.documentElement.append(host);
+}
