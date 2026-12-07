@@ -1,14 +1,13 @@
 // Chrome freezes background tabs, and tabs Amp opens sit hidden in a collapsed group. A frozen page
 // runs no injected script, timer or event handler, yet snapshots must answer, clicks take effect,
 // waits see the page change and handoff cards appear.
-import { PAGE, api, call, cdp, check, done, evaluate, message, pair, targets, until, wakeWorker } from './lib'
+import { PAGE, api, call, cdp, check, done, evaluate, message, connect, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const refOf = (s: any, pattern: RegExp) => s?.outline.split('\n').find((l: string) => pattern.test(l))?.match(/\[(e\d+)\]/)?.[1]
 
 const { send: sw } = await wakeWorker()
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 await message({ action: 'openTabs', enabled: true })
 const tab = (await call(A, 'open_tab', { url: `${PAGE}/?frozen` })).result?.tab
 check('open_tab opens a hidden tab', (await evaluate(sw, `chrome.tabs.get(${tab}).then(t => !t.active)`)) === true)

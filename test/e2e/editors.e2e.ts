@@ -1,12 +1,11 @@
 // Code editors (CodeMirror 5 and 6 here; Ace and Monaco hide theirs too) draw their text over an input of
 // their own that they hide, as on Buildkite's policy editor. browser_type and browser_fill must replace the whole
 // text through it, and refuse what they can't type into instead of reporting success.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 const url = `${PAGE}/editors.html`
 await page('Page.navigate', { url })

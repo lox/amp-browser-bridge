@@ -1,8 +1,9 @@
 // Shared helpers for the end-to-end scripts. test/e2e/run.ts starts the local blind reflector, the
 // test page and a headed Chrome with the extension for each script, and sets E2E_HOME to a fresh HOME.
 import { createKeyClient, type BridgeClient } from '../../plugin/crypto'
+import { UNPACKED_ID } from '../../plugin/extension-id'
 
-export const EXT = 'goknnphohomgekkahpdiphdfladfnmoc'
+export const EXT = UNPACKED_ID
 export const PAGE = 'http://127.0.0.1:8765'
 export const BRIDGE = 'http://127.0.0.1:19989'
 const CDP = 'http://127.0.0.1:9333'
@@ -101,6 +102,11 @@ async function extensionPage() {
 export const message = async (m: object) => evaluate(await extensionPage(), `chrome.runtime.sendMessage(${JSON.stringify(m)})`)
 /** Points the extension at the local e2e reflector (`BRIDGE`). */
 export const pair = async () => message({ action: 'setRelay', relay: BRIDGE })
+/** Points the extension at the local reflector and waits until Amp reaches it; setup, not a check, so it throws. */
+export async function connect() {
+  await pair()
+  if (!(await until(async () => (await api('/status', null)).extension_connected))) throw new Error('the extension did not connect to the local reflector')
+}
 
 // background.js is a module, so its functions aren't reachable here: evaluate only chrome.* and self.
 export async function wakeWorker(): Promise<{ send: Send; target: any }> {

@@ -1,12 +1,11 @@
 // A lend from start to finish, driven over the bridge's HTTP API as two threads: pairing, read-only,
 // the site limit and re-lending,
 // a worker restart, click and type, overlays, the site limit, stale refs and a handoff.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, targets, message, pair, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, pageTarget, targets, message, connect, refOf, restartWorker, trustedClick, until, wakeWorker, showTab } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a', B = 'T-00000000-0000-0000-0000-00000000000b'
 let { send: sw } = await wakeWorker()
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 // Every page tool names its Amp tab.

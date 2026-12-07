@@ -1,11 +1,10 @@
 // Forms are long, and sites often scroll smoothly. Acting on a field must work wherever the page is
 // scrolled or zoomed to, and browser_scroll must move the page before it returns.
-import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, pair, refOf, showTab, until, wakeWorker } from './lib'
+import { PAGE, api, call as callTool, cdp, check, done, evaluate, message, pageTarget, connect, refOf, showTab, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-00000000000a'
 const { send: sw } = await wakeWorker()
-await pair()
-check('extension pairs and connects', await until(async () => (await api('/status', null)).extension_connected))
+await connect()
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
 await page('Page.navigate', { url: `${PAGE}/long.html` })
 await until(async () => (await evaluate(page, 'document.readyState')) === 'complete')

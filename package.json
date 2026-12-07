@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "bun test",
-    "check": "tsc --noEmit -p . && node --check extension/background.js && node --check extension/challenge.js && node --check extension/crypto.js && node --check extension/popup.js && node --check extension/setup.js && bun test",
+    "check": "tsc --noEmit -p . && for f in extension/*.js; do node --check \"$f\" || exit 1; done && bun test",
     "e2e": "bun test/e2e/run.ts",
     "release": "bun scripts/release.ts",
     "store": "bun scripts/store.ts"
