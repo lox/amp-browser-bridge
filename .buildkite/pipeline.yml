@@ -11,6 +11,21 @@ x-build-ci-image: &build-ci-image >-
   docker manifest inspect "$$img" >/dev/null 2>&1 ||
   docker buildx build --pull --push --platform linux/amd64 --tag "$$img" --file .buildkite/ci.Dockerfile .buildkite
 
+x-e2e-step: &e2e-step
+  label: ":chrome: e2e %n"
+  depends_on: [ci-image, ci-image-main]
+  parallelism: 8
+  image: *ci-image
+  cancel_on_build_failing: true
+  retry:
+    automatic:
+      - exit_status: -1
+        limit: 2
+      - exit_status: 143
+        limit: 2
+  command: "bun install --frozen-lockfile && bun run e2e"
+  timeout_in_minutes: 15
+
 steps:
   - label: ":docker: Build CI image"
     key: ci-image
@@ -30,17 +45,19 @@ steps:
     image: *ci-image
     command: "bun install --frozen-lockfile && bun run check"
 
-  - label: ":chrome: e2e %n"
+  - <<: *e2e-step
     key: e2e
-    depends_on: [ci-image, ci-image-main]
-    parallelism: 5
-    image: *ci-image
-    cancel_on_build_failing: true
-    retry:
-      automatic:
-        - exit_status: -1
-          limit: 2
-        - exit_status: 143
-          limit: 2
-    command: "bun install --frozen-lockfile && bun run e2e"
-    timeout_in_minutes: 15
+    if: build.branch != "main" && build.merge_queue.base_branch == null && build.tag == null
+    if_changed:
+      - "extension/**"
+      - "plugin/**"
+      - "relay/**"
+      - "test/e2e/**"
+      - "package.json"
+      - "bun.lock"
+      - "tsconfig.json"
+      - ".buildkite/**"
+
+  - <<: *e2e-step
+    key: e2e-main
+    if: build.branch == "main" || build.merge_queue.base_branch != null || build.tag != null

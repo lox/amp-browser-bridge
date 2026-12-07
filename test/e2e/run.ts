@@ -19,9 +19,10 @@ if (!matching.length) throw new Error(`No test/e2e script matches ${only.join(',
 // Under Buildkite `parallelism`, each job runs its share of the scripts: longest first, each to the
 // least-loaded job, by these seconds. An unlisted script counts as 5 and still runs in exactly one job.
 const seconds: Record<string, number> = {
-  'lend.e2e.ts': 14, 'agent-tabs.e2e.ts': 14, 'frozen-tab.e2e.ts': 11, 'agent-tabs-lifecycle.e2e.ts': 11, 'pairing.e2e.ts': 9,
-  'frames.e2e.ts': 6, 'plugin.e2e.ts': 6, 'popup.e2e.ts': 6, 'setup.e2e.ts': 6, 'reflector.e2e.ts': 5, 'stale-group.e2e.ts': 5,
-  'multi-lend.e2e.ts': 5, 'tab-group.e2e.ts': 3, 'scrolled-page.e2e.ts': 2, 'signin.e2e.ts': 2, 'clickable.e2e.ts': 1,
+  'agent-tabs.e2e.ts': 14, 'lend.e2e.ts': 14, 'agent-tabs-lifecycle.e2e.ts': 13, 'frozen-tab.e2e.ts': 12, 'pairing.e2e.ts': 9,
+  'frames.e2e.ts': 6, 'setup.e2e.ts': 6, 'popup.e2e.ts': 6, 'plugin.e2e.ts': 6, 'stale-group.e2e.ts': 5,
+  'multi-lend.e2e.ts': 5, 'reflector.e2e.ts': 5, 'editors.e2e.ts': 4, 'tab-group.e2e.ts': 3, 'scrolled-page.e2e.ts': 2,
+  'clickable.e2e.ts': 2, 'signin.e2e.ts': 2,
 }
 const rawCount = process.env.BUILDKITE_PARALLEL_JOB_COUNT, rawShard = process.env.BUILDKITE_PARALLEL_JOB
 const count = !rawCount && !rawShard ? 1 : /^\d+$/.test(rawCount ?? '') ? Number(rawCount) : 0
