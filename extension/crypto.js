@@ -70,13 +70,6 @@
     return norm === DEFAULT_RELAY ? `abb1_${secret}` : `abb1_${secret}@${norm}`;
   }
 
-  function parseKey(raw, relayOverride) {
-    const m = /^abb1_([A-Za-z0-9_-]{43})(?:@(\S+))?$/.exec(String(raw || "").trim());
-    if (!m) throw new Error("Expected a setup key starting with abb1_ from the Chrome extension's Setup and status page.");
-    const relay = normalizeRelay(relayOverride || m[2] || DEFAULT_RELAY);
-    return {secret: m[1], relay};
-  }
-
   async function hkdf(ikmBytes, saltText, infoText, byteLength) {
     const baseKey = await crypto.subtle.importKey("raw", ikmBytes, "HKDF", false, ["deriveBits"]);
     const bits = await crypto.subtle.deriveBits(
@@ -310,7 +303,6 @@
     wsURL,
     generateSecret,
     formatKey,
-    parseKey,
     deriveRoot,
     deriveAddress,
     createSession,

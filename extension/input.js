@@ -159,7 +159,7 @@ const NAMED_KEYS = {
 const MODIFIERS = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
 
 /** "Enter", "Shift+Tab", "Control+a" or "x" as CDP key event fields. */
-function parseKey(raw) {
+export function parseKey(raw) {
   const parts = String(raw ?? "").split("+");
   let key = parts.pop();
   if (key === "" && parts.at(-1) === "") key = parts.pop() + "+";

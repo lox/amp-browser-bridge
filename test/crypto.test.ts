@@ -13,17 +13,19 @@ test('key formatting and parsing round-trips default and custom reflectors', () 
   expect(def).toBe(`abb1_${secret}`)
   expect(Browser.formatKey(secret)).toBe(def)
   expect(parseKey(def)).toEqual({ secret, relay: DEFAULT_RELAY })
-  expect(Browser.parseKey(def)).toEqual({ secret, relay: DEFAULT_RELAY })
 
   const custom = formatKey(secret, 'http://127.0.0.1:19989/')
   expect(custom).toBe(`abb1_${secret}@http://127.0.0.1:19989`)
   expect(parseKey(custom)).toEqual({ secret, relay: 'http://127.0.0.1:19989' })
-  expect(Browser.parseKey(custom)).toEqual({ secret, relay: 'http://127.0.0.1:19989' })
+  expect(Browser.formatKey(secret, 'http://127.0.0.1:19989/')).toBe(custom)
   expect(parseKey(def, 'https://custom.fly.dev/sub/')).toEqual({ secret, relay: 'https://custom.fly.dev/sub' })
 
   for (const bad of ['', 'wrong_prefix', `abb1_${secret}@ftp://bad.example`, `abb1_${secret}@https://user:pass@bad.example`, `abb1_${secret}@https://bad.example?x=1`]) {
     expect(() => parseKey(bad)).toThrow()
-    expect(() => Browser.parseKey(bad)).toThrow()
+  }
+  // The extension refuses the same reflector URLs when the user sets one.
+  for (const bad of ['ftp://bad.example', 'https://user:pass@bad.example', 'https://bad.example?x=1']) {
+    expect(() => Browser.normalizeRelay(bad)).toThrow()
   }
 })
 
