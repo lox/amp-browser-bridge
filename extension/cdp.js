@@ -98,12 +98,14 @@ export const FRAME_DEPTH = 4;
  * Runs `fn` on a node in an isolated world, where the page's own overrides (of focus, contains, ...)
  * don't apply. `arg` is passed to `fn`: another node as {node: backendNodeId}, or {value}.
  */
-export async function isolated(target, backendNodeId, fn, arg) {
+export async function isolated(target, backendNodeId, fn, ...arg) {
   const executionContextId = await world(target);
   const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId});
   const args = [];
-  if (arg?.node) args.push({objectId: (await cdp(target, "DOM.resolveNode", {backendNodeId: arg.node, executionContextId})).object.objectId});
-  else if (arg) args.push({value: arg.value});
+  for (const a of arg) {
+    if (a?.node) args.push({objectId: (await cdp(target, "DOM.resolveNode", {backendNodeId: a.node, executionContextId})).object.objectId});
+    else args.push({value: a?.value});
+  }
   const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, functionDeclaration: fn.toString(), arguments: args, returnByValue: true});
   return result.value;
 }
