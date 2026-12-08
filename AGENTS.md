@@ -22,7 +22,27 @@ wires up Chrome's listeners, the popup's messages and startup. Each module's hea
 - `scope.js` (site scope, Web Store; pure), `identity.js` (refs and the documents they were
   read from), `snapshot.js`, `hittest.js`, `cdp.js` (DevTools commands, frames).
 - `page.js` holds functions that run inside the page via `fn.toString()`: they must not use
-  anything from module scope.
+  anything from module scope; pass what they need as arguments to `isolated()`.
+  `test/extension.test.ts` fails if one does.
+
+## One place for each rule
+
+Each safety rule has one function. Call it rather than repeating its check, and change the rule
+there, so a fix reaches every caller. The plugin keeps its own copy of site scope (`plugin/` ships
+on its own); `test/scope.test.ts` runs both sides on the same cases, so change them together.
+
+| Rule | Where |
+|---|---|
+| A machine's read/act grant | `grantRefusal()` in `machines.js`, used by routing and `admission()` |
+| Site scope; HTTP(S) only, never the Web Store | `requireOnSite()`, `requireLoadable()` in `scope.js` |
+| A ref acts only on the element and document it was read from | `resolveRef()` in `identity.js` |
+| The document a key press or coordinate click was approved on | `documentKey()` in `cdp.js` |
+| Sandboxed and data: frames have no site, so no action there | `frameDocument().opaque`, refused in `resolveRef`, `focusedState` and `pointState` |
+| Mapping coordinates into and out of iframes | `frameBox()`, `intoFrame()`, `outOfFrame()` in `cdp.js` |
+| Whether a click at a point reaches an element (or its label) | `hitMatches()` in `page.js`, with `CONTROLS` from `hittest.js` |
+| During a handoff the tab is the user's | `execute()` in `commands.js`, and `beginHandoff()` |
+| An effect that may have reached the page makes a failure `unknown` | `effects.sent` in `commands.js` and the tools |
+| Read-modify-write of shared state | a lock from `serial()` in `store.js`, one per state |
 
 ## Testing end to end
 
@@ -37,6 +57,13 @@ fresh local reflector for each `test/e2e/*.e2e.ts`.
   `trustedClick()`, `message()` for popup actions with no button to click. The service worker is
   ES modules, so its functions can't be called from a test.
 - Add a check to the script that covers the behaviour, or a new script, rather than a one-off.
-  Mark a check for a known bug with `known()`, never by loosening it.
+  Mark a check for a known bug with `known()`, never by loosening it. A check should guard
+  something no other check does; setup that must work, such as `connect()`, throws instead.
+- When you add, rename or remove a script, update its seconds in `test/e2e/run.ts`, which
+  shares scripts out across Buildkite's parallel jobs.
+- Logic that needs no page, such as `scope.js` or `parseKey`, gets a `bun test` unit test
+  (`test/extension.test.ts` loads the worker's modules); anything that depends on a real page,
+  frames or Chrome's behaviour belongs in e2e.
+- To prove a check covers a change, break the code on purpose and watch the check fail.
 - Never set the user's real `BROWSER_BRIDGE_*` personal secrets or deploy `relay/` to production
   from a test or without explicit approval.

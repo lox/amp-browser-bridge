@@ -150,7 +150,7 @@ bun run e2e     # e2e suite in headed Chrome against a local reflector
 
 `bun run e2e` runs `test/e2e/*.e2e.ts` against a fresh local reflector (`relay/server.ts` on `127.0.0.1:19989`) and headed Chrome for Testing (via Xvfb on headless Linux) using ports `8765`, `9333`, and `19989`. Branded Chrome ignores `--load-extension`; set `CHROME_BIN` to override agent-browser's Chrome for Testing binary. Pass a script name to run one test (e.g. `bun run e2e popup`), or set `E2E_SHOTS=<dir>` to save screenshots. Checks marked `KNOWN` track known bugs without failing the run. Buildkite runs both suites via [`.buildkite/pipeline.yml`](.buildkite/pipeline.yml).
 
-`test/fixtures/challenges/` stores scrubbed probes from real bot challenges, block pages, and normal pages for `test/challenge.test.ts`. To run `extension/` from a checkout, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `extension/`; after editing it, click **Reload** there. `docs/art/art.ts` draws the README banner and `docs/tweet-card.png`.
+`test/fixtures/challenges/` stores scrubbed probes from real bot challenges, block pages, and normal pages for `test/challenge.test.ts`. To run `extension/` from a checkout, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `extension/`; after editing it, click **Reload** there. `docs/art/art.ts` draws the README banner and `docs/tweet-card.png`. [`AGENTS.md`](AGENTS.md) maps the extension's modules and the one function that holds each safety rule.
 
 ## Release
 
