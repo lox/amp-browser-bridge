@@ -69,6 +69,14 @@ o = (await call(A, 'snapshot')).result.outline
 const scaled = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
 check('a click lands in a scaled cross-site frame', scaled.result && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', scaled)
 await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
+// A coordinate click maps the other way, from the page into the scaled frame (transform-origin 0 0, no border).
+const scaledFrame = await evaluate(page, `(() => { const r = document.getElementById('cross').getBoundingClientRect(); return {left: r.left, top: r.top}; })()`)
+const scaledButton = await cross(`(() => { const r = d.querySelector('button').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`)
+const scaledPt = { x: Math.round(scaledFrame.left + scaledButton.x * 0.6), y: Math.round(scaledFrame.top + scaledButton.y * 0.6) }
+const scaledDesc = (await call(A, 'describe', scaledPt)).result
+const scaledPtClick = await call(A, 'click', { ...scaledPt, token: scaledDesc?.token })
+check('a coordinate click lands in a scaled cross-site frame', scaledDesc?.name === 'Inner button' && scaledPtClick.result?.clicked_at && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', { scaledDesc, scaledPtClick })
+await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
 await evaluate(page, `document.getElementById('cross').style.transform = 'rotate(20deg)'`)
 o = (await call(A, 'snapshot')).result.outline
 const rotated = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })

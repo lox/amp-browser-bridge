@@ -3,7 +3,7 @@
 import {session} from "./store.js";
 import {requireOnSite} from "./scope.js";
 import {clickableIdentity, syntheticStillVisible} from "./page.js";
-import {FRAME_DEPTH, cdp, frameDocument, frameTargets, isolated, world} from "./cdp.js";
+import {FRAME_DEPTH, cdp, documentKey, frameDocument, frameTargets, isolated, world} from "./cdp.js";
 import {HIDDEN} from "./snapshot.js";
 
 /**
@@ -118,10 +118,10 @@ export async function focusedState(target, lend) {
     }
     cur = child;
   }
-  if (cur === target) return {url: frameTree.frame.url, doc: frameTree.frame.loaderId, focused};
+  if (cur === target) return {url: frameTree.frame.url, doc: documentKey(frameTree.frame.loaderId), focused};
   const info = await frameDocument(cur);
   if (info.opaque) {
     throw new Error("Focus is in a sandboxed or data: frame, which has no site for the user to approve. Ask the user to do this step.");
   }
-  return {url: info.url, doc: `${frameTree.frame.loaderId} ${cur.sessionId ?? ""} ${cur.frameId ?? ""} ${info.loader}`, focused};
+  return {url: info.url, doc: documentKey(frameTree.frame.loaderId, {...cur, loader: info.loader}), focused};
 }

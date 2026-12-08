@@ -239,3 +239,47 @@ export function showCard(message) {
   });
   document.documentElement.append(host);
 }
+
+/** An <iframe>'s content size, the size of the page inside it: its client box less padding. */
+export function contentSize() {
+  const style = getComputedStyle(this);
+  return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)];
+}
+
+/** The node's ancestors, through shadow hosts, that hold a negative tabindex. */
+export function negativeTabindexAncestors() {
+  const nodes = [];
+  for (let n = this; n; n = n.parentNode || n.host) {
+    if (n.hasAttribute?.("tabindex") && n.tabIndex < 0) nodes.push(n);
+  }
+  return nodes;
+}
+
+/** A checkbox's or radio button's labels; none for other elements. */
+export function checkableLabels() {
+  return this.type === "checkbox" || this.type === "radio" ? [...this.labels] : [];
+}
+
+/**
+ * Code editors (CodeMirror 5, Monaco, Ace) take keys through an input of their own that they hide,
+ * clipped to almost nothing or transparent, and draw the text over it. Returns the box around such
+ * an input, the editor a person sees and clicks, or null for an ordinary field.
+ */
+export function editorBoxOf() {
+  // Their input is a textarea, contenteditable or EditContext, never an <input>: a transparent
+  // <input> is an ordinary field drawn some other way, such as one-time-code slots.
+  if (this instanceof HTMLInputElement) return null;
+  let {left, top, right, bottom} = this.getBoundingClientRect();
+  for (let n = this.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+    const b = n.getBoundingClientRect();
+    if (b.width >= 40 && b.height >= 12) {
+      const hidden = getComputedStyle(this).opacity === "0" || right - left < 4 || bottom - top < 4;
+      return hidden ? n : null;
+    }
+    if (getComputedStyle(n).overflow !== "visible") {
+      left = Math.max(left, b.left), top = Math.max(top, b.top), right = Math.min(right, b.right), bottom = Math.min(bottom, b.bottom);
+    }
+  }
+  return null;
+}
