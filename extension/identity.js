@@ -1,6 +1,6 @@
 // What an action was approved for, checked again before it runs: each thread's saved refs, the
 // document a snapshot read, and the frame and element that hold focus.
-import {session} from "./store.js";
+import {serial, session} from "./store.js";
 import {requireOnSite} from "./scope.js";
 import {clickableIdentity, syntheticStillVisible} from "./page.js";
 import {FRAME_DEPTH, cdp, documentKey, frameDocument, frameTargets, isolated, world} from "./cdp.js";
@@ -14,16 +14,14 @@ import {HIDDEN} from "./snapshot.js";
  */
 const REFS_PER_TAB = 8;
 export const forgetRefs = (tabId) => session.remove(`refs:${tabId}`);
-let refsLock = Promise.resolve();
+const withRefsLock = serial();
 export function saveRefs(tabId, thread, saved) {
-  const next = refsLock.then(async () => {
+  return withRefsLock(async () => {
     const all = (await session.get(`refs:${tabId}`)) ?? {};
     all[thread] = {...saved, at: Date.now()};
     const keep = Object.entries(all).sort(([, a], [, b]) => b.at - a.at).slice(0, REFS_PER_TAB);
     await session.set(`refs:${tabId}`, Object.fromEntries(keep));
   });
-  refsLock = next.catch(() => {});
-  return next;
 }
 
 /** The current document's ID, refusing if the tab has left the lent site. */

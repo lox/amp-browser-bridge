@@ -1,7 +1,7 @@
 // The connection to the reflector: this browser's config and keys, the WebSocket, registration,
 // reconnecting, and sending sealed responses.
 import "./crypto.js";
-import {session} from "./store.js";
+import {serial, session} from "./store.js";
 import {identify, newOrbsEntry} from "./machines.js";
 import {jsonResponse, routeRequest} from "./routes.js";
 
@@ -13,12 +13,8 @@ let connectSeq = 0;
 export let lastError = "";
 let everUsed = false;
 
-let configLock = Promise.resolve();
-function withConfigLock(fn) {
-  const next = configLock.then(fn);
-  configLock = next.catch(() => {});
-  return next;
-}
+/** This browser's keys and reflector setting. */
+const withConfigLock = serial();
 
 let loadedIdentity = null;
 
