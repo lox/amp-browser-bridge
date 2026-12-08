@@ -2,39 +2,23 @@
 // what is at a point a coordinate click names.
 import {sleep} from "./store.js";
 import {requireOnSite} from "./scope.js";
-import {hitInEditor, hitMatchesFallback, hitMatchesPrimary, inspectPointHit} from "./page.js";
-import {FRAME_DEPTH, cdp, frameDocument, frameTargets, isolated, world} from "./cdp.js";
+import {checkableLabels, hitInEditor, hitMatchesFallback, hitMatchesPrimary, inspectPointHit, negativeTabindexAncestors} from "./page.js";
+import {FRAME_DEPTH, cdp, documentKey, frameBox, frameDocument, frameTargets, intoFrame, isolated, isolatedNodes, outOfFrame} from "./cdp.js";
 
 /** Whether a negative-tabindex container exempted by a label hit has its own click listener. */
 async function labelFocusHasListeners(target, backendNodeId) {
-  const objectGroup = `label-focus:${crypto.randomUUID()}`;
-  try {
-    const executionContextId = await world(target);
-    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId, objectGroup});
-    const {result} = await cdp(target, "Runtime.callFunctionOn", {
-      objectId: object.objectId,
-      functionDeclaration: function () {
-        const nodes = [];
-        for (let n = this; n; n = n.parentNode || n.host) {
-          if (n.hasAttribute?.("tabindex") && n.tabIndex < 0) nodes.push(n);
-        }
-        return nodes;
-      }.toString(),
-      objectGroup,
-    });
-    const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
-    for (const item of items) {
-      if (!/^\d+$/.test(item.name)) continue;
-      const {node} = await cdp(target, "DOM.describeNode", {objectId: item.value.objectId});
+  for (const node of await isolatedNodes(target, backendNodeId, negativeTabindexAncestors)) {
+    const objectGroup = `label-focus:${crypto.randomUUID()}`;
+    try {
       // Resolve in the page's world to inspect its listeners, not only isolated-world listeners.
-      const {object: pageNode} = await cdp(target, "DOM.resolveNode", {backendNodeId: node.backendNodeId, objectGroup});
-      const {listeners} = await cdp(target, "DOMDebugger.getEventListeners", {objectId: pageNode.objectId});
+      const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId: node, objectGroup});
+      const {listeners} = await cdp(target, "DOMDebugger.getEventListeners", {objectId: object.objectId});
       if (listeners.some((l) => l.type === "click")) return true;
+    } finally {
+      await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
     }
-    return false;
-  } finally {
-    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
   }
+  return false;
 }
 
 async function describeNodeBrief(frame, backendNodeId) {
@@ -102,20 +86,13 @@ export async function uncovered(target, backendNodeId, ref, forClick = false, ed
       const {owner, parent} = frame.cross;
       // The frame's own pixels map onto its <iframe>'s content box, which CSS may have scaled.
       // Scale along with it; a rotated, skewed or perspective-tilted one has no simple mapping.
-      const q = (await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner})).model.content;
-      const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
-      if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) {
+      const box = await frameBox(parent, owner);
+      if (box.distorted) {
         if (recordBlocker && !blocker) blocker = `A CSS transform on its iframe covers or distorts ${ref}`;
         return false;
       }
-      const [w, h] = await isolated(parent, owner, function () {
-        const style = getComputedStyle(this);
-        return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-          this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)];
-      });
-      if (!(w > 0 && h > 0)) return false;
-      x = q[0] + x * (q[2] - q[0]) / w;
-      y = q[1] + y * (q[7] - q[1]) / h;
+      if (box.empty) return false;
+      ({x, y} = outOfFrame(box, x, y));
       const {cssVisualViewport: view} = await cdp(parent, "Page.getLayoutMetrics");
       const hit = await cdp(parent, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (hit?.backendNodeId !== owner) {
@@ -194,17 +171,7 @@ const HIT_RETRIES = 3;
 const HIT_RETRY_MS = 120;
 
 /** Backend node IDs of a checkbox's or radio button's labels, read in an isolated world; none for other elements. */
-async function labelsOf(target, backendNodeId) {
-  const executionContextId = await world(target);
-  const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId});
-  const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, functionDeclaration: "function () { return this.type === 'checkbox' || this.type === 'radio' ? [...this.labels] : []; }"});
-  const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
-  const ids = [];
-  for (const item of items) {
-    if (/^\d+$/.test(item.name)) ids.push((await cdp(target, "DOM.describeNode", {objectId: item.value.objectId})).node.backendNodeId);
-  }
-  return ids;
-}
+const labelsOf = (target, backendNodeId) => isolatedNodes(target, backendNodeId, checkableLabels);
 
 async function capturePointCrop(target, topView, x, y) {
   try {
@@ -286,22 +253,11 @@ export async function pointState(target, lend, tab, rawX, rawY, withCrop) {
     const child = frames.get(`${cur.sessionId ?? ""} ${hit.backendNodeId}`);
     if (!child) break;
     if (depth >= FRAME_DEPTH) throw new Error("The frame at those coordinates is nested too deeply.");
-    const q = (await cdp(cur, "DOM.getBoxModel", {backendNodeId: hit.backendNodeId})).model.content;
-    const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
-    if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) {
-      throw new Error(`A CSS transform on the iframe at (${Math.round(x)}, ${Math.round(y)}) distorts coordinates.`);
-    }
-    const [w, h] = await isolated(cur, hit.backendNodeId, function () {
-      const style = getComputedStyle(this);
-      return [this.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-        this.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)];
-    });
-    if (!(w > 0 && h > 0) || !(q[2] > q[0] && q[7] > q[1])) {
-      throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) has no visible content box.`);
-    }
-    lx = (lx - q[0]) * w / (q[2] - q[0]);
-    ly = (ly - q[1]) * h / (q[7] - q[1]);
-    if (lx < 0 || ly < 0 || lx > w || ly > h) {
+    const box = await frameBox(cur, hit.backendNodeId);
+    if (box.distorted) throw new Error(`A CSS transform on the iframe at (${Math.round(x)}, ${Math.round(y)}) distorts coordinates.`);
+    if (box.empty) throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) has no visible content box.`);
+    ({x: lx, y: ly} = intoFrame(box, lx, ly));
+    if (lx < 0 || ly < 0 || lx > box.w || ly > box.h) {
       throw new Error(`Coordinates (${Math.round(x)}, ${Math.round(y)}) hit the border of a frame, not its contents.`);
     }
     cur = child;
@@ -309,14 +265,14 @@ export async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   const inChildFrame = !!cur.sessionId || !!(hit.frameId && hit.frameId !== topMainFrameId);
   const leaf = inChildFrame ? {...cur, ...(hit.frameId && {frameId: hit.frameId})} : target;
   let url = frameTree.frame.url;
-  let frameDoc = "";
+  let doc = frameTree.frame.loaderId;
   if (inChildFrame) {
     const info = await frameDocument(leaf);
     if (info.opaque) {
       throw new Error(`The element at (${Math.round(x)}, ${Math.round(y)}) is in a sandboxed or data: frame, which has no site for the user to approve. Ask the user to do this step.`);
     }
     url = info.url;
-    frameDoc = `${leaf.sessionId ?? ""}:${leaf.frameId ?? ""}:${info.loader}`;
+    doc = documentKey(frameTree.frame.loaderId, {...leaf, loader: info.loader});
   }
   const inspected = await isolated(leaf, hit.backendNodeId, inspectPointHit);
   if (inspected?.handoff) throw new Error("The user has the tab for a handoff.");
@@ -326,8 +282,7 @@ export async function pointState(target, lend, tab, rawX, rawY, withCrop) {
     x,
     y,
     url,
-    frameTree.frame.loaderId,
-    frameDoc,
+    doc,
     Math.round(topView.pageX),
     Math.round(topView.pageY),
     Math.round(leafView.pageX),

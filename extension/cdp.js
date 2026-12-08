@@ -1,6 +1,7 @@
 // The Chrome DevTools Protocol layer: commands to a tab or a frame inside it, cross-site frame
 // sessions, isolated worlds, and attaching, thawing and waking a tab.
 import {originOf} from "./scope.js";
+import {contentSize} from "./page.js";
 
 // A target is the tab, or a frame in it: a cross-site frame runs in its own process and is reached
 // through its own session; `frameId` picks a frame within a process and isn't part of the address.
@@ -140,4 +141,49 @@ export async function thaw(tabId) {
 export async function wake(tabId) {
   if ((await chrome.tabs.get(tabId)).active) return;
   await cdp({tabId}, "Page.captureScreenshot", {format: "jpeg", quality: 10, clip: {x: 0, y: 0, width: 1, height: 1, scale: 1}});
+}
+
+/**
+ * What identifies the document an action was approved on: the top page's loader, and for a frame,
+ * which frame and its own loader. Compared as a whole, so a reload of either refuses the action.
+ */
+export const documentKey = (topLoader, frame = null) =>
+  frame ? `${topLoader} ${frame.sessionId ?? ""} ${frame.frameId ?? ""} ${frame.loader}` : topLoader;
+
+/**
+ * How an <iframe>'s own pixels map onto the page around it: onto its content box, which CSS may have
+ * scaled. {q, w, h} with q the content quad and w, h the frame's own size; {distorted} when it is
+ * rotated, skewed or perspective-tilted, which has no simple mapping; {empty} when it shows nothing.
+ * One mapping for both ways: into the frame (a coordinate click) and out of it (hit testing a ref).
+ */
+export async function frameBox(parent, owner) {
+  const q = (await cdp(parent, "DOM.getBoxModel", {backendNodeId: owner})).model.content;
+  const level = (a, b) => Math.abs(q[a] - q[b]) <= 0.5;
+  if (!(level(1, 3) && level(5, 7) && level(0, 6) && level(2, 4))) return {distorted: true};
+  const [w, h] = await isolated(parent, owner, contentSize);
+  if (!(w > 0 && h > 0) || !(q[2] > q[0] && q[7] > q[1])) return {empty: true};
+  return {q, w, h};
+}
+export const intoFrame = ({q, w, h}, x, y) => ({x: (x - q[0]) * w / (q[2] - q[0]), y: (y - q[1]) * h / (q[7] - q[1])});
+export const outOfFrame = ({q, w, h}, x, y) => ({x: q[0] + x * (q[2] - q[0]) / w, y: q[1] + y * (q[7] - q[1]) / h});
+
+/**
+ * Runs `fn` on a node in an isolated world, as isolated() does, and returns the backend node IDs of
+ * the nodes it returns: one node, an array or iterable of them, or nothing.
+ */
+export async function isolatedNodes(target, backendNodeId, fn) {
+  const objectGroup = `nodes:${crypto.randomUUID()}`;
+  try {
+    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId: await world(target), objectGroup});
+    const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, objectGroup,
+      functionDeclaration: `function () { const r = (${fn}).call(this); return r == null ? [] : r instanceof Node ? [r] : [...r]; }`});
+    const {result: items} = await cdp(target, "Runtime.getProperties", {objectId: result.objectId, ownProperties: true});
+    const ids = [];
+    for (const item of items) {
+      if (/^\d+$/.test(item.name)) ids.push((await cdp(target, "DOM.describeNode", {objectId: item.value.objectId})).node.backendNodeId);
+    }
+    return ids;
+  } finally {
+    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
+  }
 }

@@ -2,8 +2,8 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorText, hasFocus, isSecret} from "./page.js";
-import {cdp, frameTargets, isolated, thaw, world} from "./cdp.js";
+import {acceptsText, editorBoxOf, editorText, hasFocus, isSecret} from "./page.js";
+import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
 import {pointState, uncovered} from "./hittest.js";
@@ -66,38 +66,8 @@ export async function click(target, lend, ref, rawX, rawY, token, effects) {
   return hasXY ? {clicked_at: {x: Math.round(x), y: Math.round(y)}} : {clicked: ref};
 }
 
-/**
- * Code editors (CodeMirror 5, Monaco, Ace) take keys through an input of their own that they hide,
- * clipped to almost nothing or transparent, and draw the text over it. Returns the box around such
- * an input, the editor a person sees and clicks, or 0 for an ordinary field.
- */
-async function editorBox(target, backendNodeId) {
-  const objectGroup = `editor:${crypto.randomUUID()}`;
-  try {
-    const {object} = await cdp(target, "DOM.resolveNode", {backendNodeId, executionContextId: await world(target), objectGroup});
-    const {result} = await cdp(target, "Runtime.callFunctionOn", {objectId: object.objectId, objectGroup, functionDeclaration: function () {
-      // Their input is a textarea, contenteditable or EditContext, never an <input>: a transparent
-      // <input> is an ordinary field drawn some other way, such as one-time-code slots.
-      if (this instanceof HTMLInputElement) return null;
-      let {left, top, right, bottom} = this.getBoundingClientRect();
-      for (let n = this.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-        const b = n.getBoundingClientRect();
-        if (b.width >= 40 && b.height >= 12) {
-          const hidden = getComputedStyle(this).opacity === "0" || right - left < 4 || bottom - top < 4;
-          return hidden ? n : null;
-        }
-        if (getComputedStyle(n).overflow !== "visible") {
-          left = Math.max(left, b.left), top = Math.max(top, b.top), right = Math.min(right, b.right), bottom = Math.min(bottom, b.bottom);
-        }
-      }
-      return null;
-    }.toString()});
-    if (!result.objectId) return 0;
-    return (await cdp(target, "DOM.describeNode", {objectId: result.objectId})).node.backendNodeId;
-  } finally {
-    await cdp(target, "Runtime.releaseObjectGroup", {objectGroup}).catch(() => {});
-  }
-}
+/** The box of the code editor whose hidden input this is (see editorBoxOf), or 0 for an ordinary field. */
+const editorBox = async (target, backendNodeId) => (await isolatedNodes(target, backendNodeId, editorBoxOf))[0] ?? 0;
 
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
 async function replaceText(target, lend, ref, text, effects) {
