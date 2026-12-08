@@ -217,12 +217,9 @@ export async function setAccess(tabId, access) {
 /** Groups recorded in chrome.storage.local, {[tabId]: {tabId, groupId, previousGroup}}, so startup can undo them after a reload. */
 function updateAmpGroups(change) {
   return withStateLock(async () => {
-    const {ampGroups = {}, ampGroup} = await chrome.storage.local.get(["ampGroups", "ampGroup"]);
-    // Before several tabs could be lent, one group was recorded as ampGroup.
-    if (ampGroup) ampGroups[ampGroup.tabId] = ampGroup;
+    const {ampGroups = {}} = await chrome.storage.local.get("ampGroups");
     const result = await change(ampGroups);
     await chrome.storage.local.set({ampGroups});
-    await chrome.storage.local.remove("ampGroup");
     return result;
   });
 }
