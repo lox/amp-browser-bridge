@@ -1,7 +1,7 @@
 // Paired machines and their grants: who sent a request, whether that machine may read or act,
 // and pairing requests from machines Chrome hasn't allowed yet.
 import "./crypto.js";
-import {session} from "./store.js";
+import {serial, session} from "./store.js";
 import {badge} from "./amp-tabs.js";
 
 export const MUTATING = new Set(["click", "type", "fill", "press", "select", "navigate"]);
@@ -28,16 +28,15 @@ export async function newOrbsEntry() {
 }
 
 export const getMachines = async () => (await chrome.storage.local.get("machines")).machines ?? {};
-let machinesLock = Promise.resolve();
+/** Paired machines and their grants: every change, and every grant read for a command, in turn. */
+const withMachinesLock = serial();
 function updateMachines(change) {
-  const next = machinesLock.then(async () => {
+  return withMachinesLock(async () => {
     const machines = await getMachines();
     const result = await change(machines);
     await chrome.storage.local.set({machines});
     return result;
   });
-  machinesLock = next.catch(() => {});
-  return next;
 }
 
 /**
@@ -63,13 +62,23 @@ export async function identify(opened, identity) {
 }
 
 /** The machine's grant as it is now, or null once revoked or replaced, read in turn with grant changes. */
-export function currentGrant(who) {
-  const next = machinesLock.then(async () => {
+function currentGrant(who) {
+  return withMachinesLock(async () => {
     const m = (await getMachines())[who.id];
     return m && m.kind === who.kind && m.pk === who.pk ? m : null;
   });
-  machinesLock = next.catch(() => {});
-  return next;
+}
+
+/**
+ * The one check of a machine's grant: why it refuses `tool` now, as {revoked, error} or {error}, or
+ * null when it allows it. Read as the grant is now, so a revoke or Read only since the request
+ * arrived applies, whatever the machine's plugin did or didn't ask the user.
+ */
+export async function grantRefusal(who, tool) {
+  const grant = await currentGrant(who);
+  if (!grant) return {revoked: true, error: `The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`};
+  if (grant.access !== "act" && NEEDS_ACT.has(tool)) return {error: READ_ONLY_MACHINE(who)};
+  return null;
 }
 
 /**
@@ -78,22 +87,16 @@ export function currentGrant(who) {
  */
 export function admission(who, tool) {
   return async () => {
-    const grant = await currentGrant(who);
-    if (!grant) throw new Error(`The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`);
-    if (grant.access !== "act" && NEEDS_ACT.has(tool)) throw new Error(READ_ONLY_MACHINE(who));
+    const refused = await grantRefusal(who, tool);
+    if (refused) throw new Error(refused.error);
   };
 }
 
 /** Tools that need Can act: anything that changes a tab, scrolls it, or opens or closes one. */
-export const NEEDS_ACT = new Set([...MUTATING, "scroll", "open_tab", "close_tab"]);
+const NEEDS_ACT = new Set([...MUTATING, "scroll", "open_tab", "close_tab"]);
 
 // Pairing requests and denials change together; one at a time, so none is lost.
-let pairLock = Promise.resolve();
-function withPairLock(fn) {
-  const next = pairLock.then(fn);
-  pairLock = next.catch(() => {});
-  return next;
-}
+const withPairLock = serial();
 
 /** Records an unpaired machine's request to pair, for the popup; returns how its pairing stands. */
 export async function requestPairing(who, identity) {
@@ -174,6 +177,6 @@ export async function touchMachine(who) {
   });
 }
 
-export const machineLabel = (who) => (who.kind === "orbs" ? "orbs" : who.kind === "legacy" ? "the old shared setup key" : `“${who.name}”`);
-export const READ_ONLY_MACHINE = (who) => `Chrome lets ${machineLabel(who)} read Amp tabs but not change them. Ask the user to choose Can act for it under Machines in the extension popup.`;
+const machineLabel = (who) => (who.kind === "orbs" ? "orbs" : who.kind === "legacy" ? "the old shared setup key" : `“${who.name}”`);
+const READ_ONLY_MACHINE = (who) => `Chrome lets ${machineLabel(who)} read Amp tabs but not change them. Ask the user to choose Can act for it under Machines in the extension popup.`;
 export const LEGACY_REVOKED = "This Chrome no longer accepts the old shared setup key (abb1_…). Update the browser-bridge plugin, then: on an orb, ask the user to copy the orbs key (Setup and status → Copy orbs key) and save it as the personal secret BROWSER_BRIDGE_KEY; on any other machine, ask for the browser address (Setup and status → Copy browser address) and call browser_status with it to pair this machine.";

@@ -1,6 +1,6 @@
 // Amp tabs: the tabs the user lent and the tabs Amp opened, their records, the green Amp group,
 // lending, opening, closing and ending them, and the toolbar badge.
-import {session, withStateLock} from "./store.js";
+import {serial, session, withStateLock} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
 import {attach, cdp, thaw} from "./cdp.js";
 import {liveRequests} from "./machines.js";
@@ -21,24 +21,33 @@ export const running = new Map();
  * AGENT_TAB_IDLE_MS untouched.
  */
 export const getAmpTabs = async () => (await session.get("ampTabs")) ?? {};
-let ampTabsLock = Promise.resolve();
+const withAmpTabsLock = serial();
 /** Read-modify-write of the Amp tabs, one at a time, so concurrent changes don't lose each other. */
 export function updateAmpTabs(change) {
-  const next = ampTabsLock.then(async () => {
+  return withAmpTabsLock(async () => {
     const tabs = await getAmpTabs();
     const result = await change(tabs);
     await session.set("ampTabs", tabs);
     return result;
   });
-  ampTabsLock = next.catch(() => {});
-  return next;
 }
 /** Tabs being lent or opened right now, whose moves into the Amp group are the extension's own. */
 export const pending = new Set();
 export const openingAllowed = async () => !!(await chrome.storage.local.get("allowAgentTabs")).allowAgentTabs;
 
 /** Amp tabs, the most recently lent or opened first. */
-export const byLentAt = (tabs) => Object.values(tabs).sort((a, b) => b.lentAt - a.lentAt);
+const byLentAt = (tabs) => Object.values(tabs).sort((a, b) => b.lentAt - a.lentAt);
+
+/** Every Amp tab still in its Amp group, newest first, as {rec, info}; ends the records of tabs that left. */
+export async function liveAmpTabs() {
+  const now = Date.now();
+  const out = [];
+  for (const rec of byLentAt(await getAmpTabs())) {
+    const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
+    if (info) out.push({rec, info});
+  }
+  return out;
+}
 
 /** What Amp sees of an Amp tab, or null when the tab is gone. */
 export async function tabInfo(rec, now = Date.now()) {
@@ -99,13 +108,13 @@ export async function isAmpGroup(groupId) {
 
 /** The Amp group each window got, as soon as it is made, before any tab record names it. */
 const groupOfWindow = new Map();
-let groupLock = Promise.resolve();
+const withGroupLock = serial();
 /**
  * Puts a tab in its window's Amp group, starting one (collapsed, if asked) when the window has none.
  * One at a time, so two tabs lent or opened at once never start two groups in one window.
  */
 function joinAmpGroup(tab, collapsed) {
-  const next = groupLock.then(async () => {
+  return withGroupLock(async () => {
     const ids = [groupOfWindow.get(tab.windowId), ...Object.values(await getAmpTabs()).filter((r) => r.tabId !== tab.id).map((r) => r.groupId)];
     for (const id of ids) {
       const group = id >= 0 ? await chrome.tabGroups.get(id).catch(() => null) : null;
@@ -119,8 +128,6 @@ function joinAmpGroup(tab, collapsed) {
     groupOfWindow.set(tab.windowId, groupId);
     return groupId;
   });
-  groupLock = next.catch(() => {});
-  return next;
 }
 
 /** The site a tab is on: its scheme and registrable domain, by Chrome's own public suffix list, or its origin. */

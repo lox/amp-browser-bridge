@@ -12,7 +12,7 @@ import {onLentSite} from "./scope.js";
 import {frameSessions} from "./cdp.js";
 import {allowMachine, denyMachine, getMachines, liveRequests, revokeMachine, setMachineAccess} from "./machines.js";
 import {connect, ensureConfig, focusOrOpenSetup, lastError, ready, reconnect, setRelay, socket} from "./transport.js";
-import {badge, byLentAt, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, looksAmp, openingAllowed, pending, setAccess, setOpeningAllowed, showTab, stillAmp, stop, tabInfo} from "./amp-tabs.js";
+import {badge, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, liveAmpTabs, looksAmp, openingAllowed, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
 import {continueHandoff, finishHandoff, getHandoffs, injectCard} from "./handoff.js";
 
 // Creating an alarm again restarts its timer, and the worker starts often; create it once.
@@ -132,11 +132,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 async function state() {
   const cfg = await ensureConfig();
   const now = Date.now();
-  const tabs = [];
-  for (const rec of byLentAt(await getAmpTabs())) {
-    const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
-    if (info) tabs.push({tabId: rec.tabId, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by, onSite: onLentSite({...rec, anyOrigin: rec.access === "any"}, info.url)});
-  }
+  const tabs = (await liveAmpTabs()).map(({rec, info}) => ({tabId: rec.tabId, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by, onSite: onLentSite({...rec, anyOrigin: rec.access === "any"}, info.url)}));
   return {
     connected: ready,
     relay: cfg.relay,

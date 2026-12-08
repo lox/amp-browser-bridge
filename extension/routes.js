@@ -1,9 +1,9 @@
 // Routes a decrypted request from a machine: status, a tool call, or a handoff poll or cancel.
 import "./crypto.js";
 import {session} from "./store.js";
-import {LEGACY_REVOKED, NEEDS_ACT, READ_ONLY_MACHINE, admission, currentGrant, machineLabel, requestPairing, touchMachine} from "./machines.js";
+import {LEGACY_REVOKED, admission, grantRefusal, requestPairing, touchMachine} from "./machines.js";
 import {runCommandWithTimeout} from "./commands.js";
-import {byLentAt, getAmpTabs, openingAllowed, stillAmp, tabInfo} from "./amp-tabs.js";
+import {getAmpTabs, liveAmpTabs, openingAllowed} from "./amp-tabs.js";
 import {beginHandoff, finishHandoff, getHandoffs, waitHandoff} from "./handoff.js";
 
 async function handoffStatus(thread, owner) {
@@ -26,12 +26,7 @@ async function handoffStatus(thread, owner) {
 }
 
 async function bridgeStatus(thread = "", who = null) {
-  const now = Date.now();
-  const tabs = [];
-  for (const rec of byLentAt(await getAmpTabs())) {
-    const info = (await stillAmp(rec)) && (await tabInfo(rec, now));
-    if (info) tabs.push({...info, openedBy: rec.opened ? rec.openedBy : null});
-  }
+  const tabs = (await liveAmpTabs()).map(({rec, info}) => ({...info, openedBy: rec.opened ? rec.openedBy : null}));
   // The tabs' and the user's own settings; machine.access says what this machine may do on top.
   const canOpen = await openingAllowed();
   const lent = tabs.filter((t) => !t.opened_by_amp);
@@ -59,13 +54,13 @@ export const jsonResponse = (status, data) => ({status, body: JSON.stringify(dat
 export async function routeRequest(req, who, cfg) {
   const url = new URL(req.path, "http://bridge.local");
   const isStatus = url.pathname === "/status" && req.method === "GET";
-  if (who.legacyRevoked) {
-    // Shaped like a status, so plugins from before pairing show the error instead of "open Chrome".
-    return isStatus ? jsonResponse(200, {extension_connected: true, tabs: [], can_open_tabs: false, error: LEGACY_REVOKED}) : jsonResponse(403, {error: LEGACY_REVOKED});
-  }
+  // A machine Chrome won't serve: a status shaped like one with no tabs, so plugins from before
+  // pairing show `why` instead of "open Chrome", and 403 for anything else.
+  const refuse = (why, status = {error: why}) =>
+    isStatus ? jsonResponse(200, {extension_connected: true, tabs: [], can_open_tabs: false, ...status}) : jsonResponse(403, {error: why});
+  if (who.legacyRevoked) return refuse(LEGACY_REVOKED);
   if (who.orbsReplaced) {
-    const why = "The user gave orbs a new key in Chrome, so this orb's BROWSER_BRIDGE_KEY no longer works. Ask them to copy the orbs key again (Setup and status → Copy orbs key), save it as the personal secret BROWSER_BRIDGE_KEY, and run `amp orb restart-processes`.";
-    return isStatus ? jsonResponse(200, {extension_connected: true, tabs: [], can_open_tabs: false, error: why}) : jsonResponse(403, {error: why});
+    return refuse("The user gave orbs a new key in Chrome, so this orb's BROWSER_BRIDGE_KEY no longer works. Ask them to copy the orbs key again (Setup and status → Copy orbs key), save it as the personal secret BROWSER_BRIDGE_KEY, and run `amp orb restart-processes`.");
   }
   if (who.unpaired) {
     const pairing = await requestPairing(who, cfg.identity);
@@ -73,7 +68,7 @@ export async function routeRequest(req, who, cfg) {
     const why = pairing.state === "denied"
       ? `The user denied “${who.name}” in Chrome. Don't ask again unless they want to pair it.`
       : `Chrome hasn't approved “${who.name}” yet. Call browser_status and ask the user to allow it in the extension popup.`;
-    return isStatus ? jsonResponse(200, {extension_connected: true, paired: false, pairing: {...pairing, machine: who.name}, tabs: [], can_open_tabs: false}) : jsonResponse(403, {error: why});
+    return refuse(why, {paired: false, pairing: {...pairing, machine: who.name}});
   }
   touchMachine(who).catch(() => {});
   if (isStatus) {
@@ -107,13 +102,8 @@ export async function routeRequest(req, who, cfg) {
     if (call.tool !== "open_tab" && !Number.isInteger(args.tab)) {
       return jsonResponse(400, {error: "Pass tab: the id of an Amp tab, from browser_status (tabs the user lent and tabs Amp opened) or browser_open_tab."});
     }
-    // The machine's grant, whatever its plugin did or didn't ask the user.
-    // Read again now, so a revoke or Read only since the request arrived applies to it.
-    const grant = await currentGrant(who);
-    if (!grant) return jsonResponse(403, {error: `The user revoked ${machineLabel(who)} in Chrome. Call browser_status to pair again.`});
-    if (grant.access !== "act" && NEEDS_ACT.has(call.tool)) {
-      return jsonResponse(200, {error: READ_ONLY_MACHINE(who)});
-    }
+    const refused = await grantRefusal(who, call.tool);
+    if (refused) return jsonResponse(refused.revoked ? 403 : 200, {error: refused.error});
     if (call.tool === "handoff") {
       const message = typeof args.message === "string" ? args.message.slice(0, 500) : "Your turn";
       return jsonResponse(200, await beginHandoff(req.thread, message, args.tab, who.id));
