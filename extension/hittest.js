@@ -2,8 +2,11 @@
 // what is at a point a coordinate click names.
 import {sleep} from "./store.js";
 import {requireOnSite} from "./scope.js";
-import {checkableLabels, hitInEditor, hitMatchesFallback, hitMatchesPrimary, inspectPointHit, negativeTabindexAncestors} from "./page.js";
+import {checkableLabels, hitInEditor, hitMatches, inspectPointHit, negativeTabindexAncestors} from "./page.js";
 import {FRAME_DEPTH, cdp, documentKey, frameBox, frameDocument, frameTargets, intoFrame, isolated, isolatedNodes, outOfFrame} from "./cdp.js";
+
+/** Elements that act on a click themselves, so a click on one inside or around another goes to it. */
+const CONTROLS = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
 
 /** Whether a negative-tabindex container exempted by a label hit has its own click listener. */
 async function labelFocusHasListeners(target, backendNodeId) {
@@ -125,7 +128,8 @@ export async function uncovered(target, backendNodeId, ref, forClick = false, ed
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
-      let ok = await isolated(target, backendNodeId, editor ? hitInEditor : primary && node === backendNodeId ? hitMatchesPrimary : hitMatchesFallback, {node: hit.backendNodeId}).catch(() => false);
+      let ok = await (editor ? isolated(target, backendNodeId, hitInEditor, {node: hit.backendNodeId})
+        : isolated(target, backendNodeId, hitMatches, {node: hit.backendNodeId}, {value: !(primary && node === backendNodeId)}, {value: CONTROLS})).catch(() => false);
       // Native input hits don't redirect activation through a label's potentially different ancestors.
       if (forClick && ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
@@ -274,7 +278,7 @@ export async function pointState(target, lend, tab, rawX, rawY, withCrop) {
     url = info.url;
     doc = documentKey(frameTree.frame.loaderId, {...leaf, loader: info.loader});
   }
-  const inspected = await isolated(leaf, hit.backendNodeId, inspectPointHit);
+  const inspected = await isolated(leaf, hit.backendNodeId, inspectPointHit, {value: CONTROLS});
   if (inspected?.handoff) throw new Error("The user has the tab for a handoff.");
   if (inspected?.unreachableFrame) throw new Error(`The frame at (${Math.round(x)}, ${Math.round(y)}) is unreachable.`);
   if (!inspected || inspected.empty) throw new Error(`Nothing is at (${Math.round(x)}, ${Math.round(y)}).`);

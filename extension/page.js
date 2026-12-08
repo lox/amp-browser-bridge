@@ -77,43 +77,27 @@ export function isSecret() {
   return (this instanceof HTMLInputElement && this.type === "password") || ["one-time-code", "current-password", "new-password"].some((t) => tokens.includes(t));
 }
 
-export function hitMatchesPrimary(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
-  for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true;
-  const label = h.closest?.("label");
-  if (label?.control !== this) return false;
-  const ancestors = new Set();
-  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
-  // Shared structural focus containers may have tabindex=-1, but shared actions still intercept clicks.
+/**
+ * Whether a click at the hit node `h` reaches this element: true when `h` is the element or inside
+ * it, "label" when `h` is in a label for it whose click passes through nothing else that acts, and
+ * false otherwise. At a point inside the element that isn't the centre of its own box (`fallback`),
+ * a control or focusable element nested between them would take the click instead. `controls` is
+ * the CONTROLS selector from hittest.js.
+ */
+export function hitMatches(h, fallback, controls) {
   for (let n = h; n; n = n.parentNode || n.host) {
-    if (n.matches?.(NESTED)) return false;
-    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
-  }
-  return "label";
-}
-
-export function hitMatchesFallback(h) {
-  const NESTED = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
-  let insideThis = false;
-  for (let n = h; n; n = n.parentNode || n.host) {
-    if (n === this) {
-      insideThis = true;
-      break;
-    }
-  }
-  if (insideThis) {
-    for (let n = h; n && n !== this; n = n.parentNode || n.host) {
-      if (n.matches?.(NESTED + ", [tabindex]")) return false;
-    }
+    if (n !== this) continue;
+    if (fallback) for (let m = h; m !== this; m = m.parentNode || m.host) if (m.matches?.(controls + ", [tabindex]")) return false;
     return true;
   }
   const label = h.closest?.("label");
   if (label?.control !== this) return false;
   const ancestors = new Set();
   for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
-  // Label activation bubbles through shared ancestors too; only their structural focus is exempt.
+  // Label activation bubbles through shared ancestors too: a shared control or tab stop takes the
+  // click, and only a shared structural focus container (tabindex=-1) is exempt.
   for (let n = h; n; n = n.parentNode || n.host) {
-    if (n.matches?.(NESTED)) return false;
+    if (n.matches?.(controls)) return false;
     if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
   }
   return "label";
@@ -125,7 +109,23 @@ export function hasFocus() {
   return active === this;
 }
 
-export function inspectPointHit() {
+/** Focuses the element, selecting its contents if `select`, and says whether it really has focus. */
+export function focusAndCheck(select) {
+  this.focus();
+  if (select && typeof this.select === "function") this.select();
+  else if (select && this.isContentEditable) {
+    const range = document.createRange();
+    range.selectNodeContents(this);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active === this;
+}
+
+/** What a coordinate click would hit, for its approval prompt; `controls` is CONTROLS from hittest.js. */
+export function inspectPointHit(controls) {
   for (let n = this; n; n = n.parentNode || n.host) {
     if (n.id === "__amp_handoff") return {handoff: true};
   }
@@ -133,10 +133,9 @@ export function inspectPointHit() {
   if (!el) return {empty: true};
   const elTag = (el.localName || "").toLowerCase();
   if (elTag === "iframe" || elTag === "frame") return {unreachableFrame: true};
-  const CTRL = "button, a[href], input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
   let ctrl = el;
   for (let n = el; n; n = n.parentNode || n.host) {
-    if (n.matches?.(CTRL)) {
+    if (n.matches?.(controls)) {
       ctrl = n;
       break;
     }

@@ -2,7 +2,7 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, hasFocus, isSecret} from "./page.js";
+import {acceptsText, editorBoxOf, editorText, focusAndCheck, hasFocus, isSecret} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
@@ -85,19 +85,7 @@ async function replaceText(target, lend, ref, text, effects) {
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
   await effects.admit();
   effects.sent = true;
-  const focused = await isolated(at, backendNodeId, function () {
-    this.focus();
-    if (typeof this.select === "function") this.select();
-    else if (this.isContentEditable) {
-      const range = document.createRange();
-      range.selectNodeContents(this);
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-    }
-    let active = document.activeElement;
-    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    return active === this;
-  });
+  const focused = await isolated(at, backendNodeId, focusAndCheck, {value: true});
   if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
   // The editor holds its text itself, so selecting its input selects nothing: select all as a
   // person does, with the keys the editor's own keymap reads on this platform.
@@ -224,12 +212,7 @@ export async function press(target, lend, ref, key, doc, url, focused, effects) 
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
     await effects.admit();
     effects.sent = true;
-    if (!await isolated(at, backendNodeId, function () {
-      this.focus();
-      let active = document.activeElement;
-      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-      return active === this;
-    })) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
+    if (!await isolated(at, backendNodeId, focusAndCheck, {value: false})) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
   }
   await effects.admit();
   effects.sent = true;
