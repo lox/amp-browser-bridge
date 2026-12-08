@@ -30,19 +30,6 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 self.addEventListener("online", async () => {
   if (!socket && !(await session.get("displaced"))) connect();
 });
-// Earlier versions kept the tabs Amp opened in agentTabs. Those still in their green Amp group
-// leave it as normal tabs, since nothing tracks them now; Amp tabs live in session storage.
-(async () => {
-  const {agentTabs} = await chrome.storage.local.get("agentTabs");
-  if (!agentTabs) return;
-  const current = await getAmpTabs();
-  for (const [tabId, rec] of Object.entries(agentTabs)) {
-    if (current[tabId] || !(rec.groupId >= 0)) continue;
-    const tab = await chrome.tabs.get(Number(tabId)).catch(() => null);
-    if (tab?.groupId === rec.groupId && looksAmp(await chrome.tabGroups.get(rec.groupId).catch(() => null))) await chrome.tabs.ungroup(tab.id).catch(() => {});
-  }
-  await chrome.storage.local.remove("agentTabs");
-})();
 
 chrome.debugger.onDetach.addListener(async ({tabId}, reason) => {
   // Its frames' sessions went with it.

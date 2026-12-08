@@ -6,7 +6,7 @@ let { send: sw } = await wakeWorker()
 const ev = (expression: string) => evaluate(sw, expression)
 const groupOf = (id: number) => ev(`chrome.tabs.get(${id}).then(t => t.groupId < 0 ? null : chrome.tabGroups.get(t.groupId)).then(g => g && g.title)`)
 const groupId = (id: number) => ev(`chrome.tabs.get(${id}).then(t => t.groupId)`)
-const cleanupRecord = () => ev(`chrome.storage.local.get(['ampGroup', 'ampGroups']).then(r => r.ampGroup ?? (Object.keys(r.ampGroups ?? {}).length ? r.ampGroups : null))`)
+const cleanupRecord = () => ev(`chrome.storage.local.get('ampGroups').then(r => Object.keys(r.ampGroups ?? {}).length ? r.ampGroups : null)`)
 await pair()
 await Bun.sleep(800)
 
