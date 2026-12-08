@@ -1,7 +1,7 @@
 // The tools themselves: describe, click, type, fill, press, select, wait_for, navigate, scroll and
 // screenshot.
 import {sleep} from "./store.js";
-import {WEB_STORE, isWebStore, onLentSite} from "./scope.js";
+import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
 import {acceptsText, editorText, hasFocus, isSecret} from "./page.js";
 import {cdp, frameTargets, isolated, thaw, world} from "./cdp.js";
 import {documentID, focusedState, resolveRef} from "./identity.js";
@@ -342,9 +342,7 @@ export async function waitFor(target, lend, args) {
 
 export async function navigate(target, lend, raw, effects) {
   const url = new URL(raw);
-  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP(S) URLs.");
-  if (isWebStore(url)) throw new Error(WEB_STORE);
-  if (!onLentSite(lend, url.href)) throw new Error(`This tab is limited to ${lend.site}. Ask the user to allow any site in the extension popup.`);
+  requireLoadable(url, lend);
   await effects.admit();
   effects.sent = true;
   const result = await cdp(target, "Page.navigate", {url: url.toString()});

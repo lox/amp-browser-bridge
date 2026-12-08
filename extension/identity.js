@@ -1,7 +1,7 @@
 // What an action was approved for, checked again before it runs: each thread's saved refs, the
 // document a snapshot read, and the frame and element that hold focus.
 import {session} from "./store.js";
-import {onLentSite} from "./scope.js";
+import {requireOnSite} from "./scope.js";
 import {clickableIdentity, syntheticStillVisible} from "./page.js";
 import {FRAME_DEPTH, cdp, frameDocument, frameTargets, isolated, world} from "./cdp.js";
 import {HIDDEN} from "./snapshot.js";
@@ -29,9 +29,7 @@ export function saveRefs(tabId, thread, saved) {
 /** The current document's ID, refusing if the tab has left the lent site. */
 export async function documentID(target, lend) {
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!onLentSite(lend, frameTree.frame.url)) {
-    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow any site.`);
-  }
+  requireOnSite(lend, frameTree.frame.url);
   return frameTree.frame.loaderId;
 }
 
@@ -97,9 +95,7 @@ async function activeNodeInFrame(cur) {
  */
 export async function focusedState(target, lend) {
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!onLentSite(lend, frameTree.frame.url)) {
-    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow any site.`);
-  }
+  requireOnSite(lend, frameTree.frame.url);
   const frames = await frameTargets(target);
   let cur = target;
   let focused = 0;

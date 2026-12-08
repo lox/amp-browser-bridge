@@ -1,7 +1,7 @@
 // Hit testing: finding a point where an element is on top, through labels and across frames, and
 // what is at a point a coordinate click names.
 import {sleep} from "./store.js";
-import {onLentSite} from "./scope.js";
+import {requireOnSite} from "./scope.js";
 import {hitInEditor, hitMatchesFallback, hitMatchesPrimary, inspectPointHit} from "./page.js";
 import {FRAME_DEPTH, cdp, frameDocument, frameTargets, isolated, world} from "./cdp.js";
 
@@ -263,9 +263,7 @@ export async function pointState(target, lend, tab, rawX, rawY, withCrop) {
   // Canonicalize once to integer viewport CSS pixels so hit-testing, crop, prompt and dispatch match.
   const x = Math.round(Number(rawX)), y = Math.round(Number(rawY));
   const {frameTree} = await cdp(target, "Page.getFrameTree");
-  if (!onLentSite(lend, frameTree.frame.url)) {
-    throw new Error(`The tab has left ${lend.site}, the site it was lent on. Ask the user to go back or to allow any site.`);
-  }
+  requireOnSite(lend, frameTree.frame.url);
   const topMainFrameId = frameTree.frame.id;
   const {cssVisualViewport: topView} = await cdp(target, "Page.getLayoutMetrics");
   if (x < 0 || y < 0 || x > topView.clientWidth || y > topView.clientHeight) {
