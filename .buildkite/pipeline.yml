@@ -1,15 +1,21 @@
 # Runs `bun run check` and the end-to-end tests (test/e2e) on Buildkite Linux hosted agents using
-# the custom agent image in .buildkite/ci.Dockerfile. Bump `:v1-amd64` whenever
+# the custom agent image in .buildkite/ci.Dockerfile. Bump `:v2-amd64` whenever
 # .buildkite/ci.Dockerfile changes so branch builds publish the updated image before steps run.
+# Each new image is optimized for Namespace (nsc base-image optimize) once, after its push;
+# without that, every job pulls the whole image before its agent can register (15-20 s).
 agents:
   queue: default
 
-x-ci-image: &ci-image "${BUILDKITE_HOSTED_REGISTRY_URL}/amp-browser-bridge-ci:v1-amd64"
+x-ci-image: &ci-image "${BUILDKITE_HOSTED_REGISTRY_URL}/amp-browser-bridge-ci:v2-amd64"
 
 x-build-ci-image: &build-ci-image >-
-  img="$${BUILDKITE_HOSTED_REGISTRY_URL:?}/amp-browser-bridge-ci:v1-amd64";
-  docker manifest inspect "$$img" >/dev/null 2>&1 ||
-  docker buildx build --pull --push --platform linux/amd64 --tag "$$img" --file .buildkite/ci.Dockerfile .buildkite
+  set -euo pipefail;
+  img="$${BUILDKITE_HOSTED_REGISTRY_URL:?}/amp-browser-bridge-ci:v2-amd64";
+  if ! docker manifest inspect "$$img" >/dev/null 2>&1; then
+    docker buildx build --pull --push --platform linux/amd64 --tag "$$img" --file .buildkite/ci.Dockerfile .buildkite;
+    digest=$$(docker buildx imagetools inspect "$$img" --format '{{.Manifest.Digest}}');
+    nsc base-image optimize --image_ref "$${img%:*}@$$digest";
+  fi
 
 x-e2e-step: &e2e-step
   label: ":chrome: e2e %n"
@@ -32,6 +38,7 @@ steps:
     if: build.branch != "main" && build.merge_queue.base_branch == null && build.tag == null
     if_changed:
       - ".buildkite/ci.Dockerfile"
+      - ".buildkite/pipeline.yml"
     command: *build-ci-image
 
   - label: ":docker: Build CI image"
