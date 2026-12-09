@@ -7,7 +7,6 @@ export const EXT = UNPACKED_ID
 export const PAGE = 'http://127.0.0.1:8765'
 export const BRIDGE = 'http://127.0.0.1:19989'
 const CDP = 'http://127.0.0.1:9333'
-export const dir = `${process.env.E2E_HOME}/.amp-browser-bridge`
 
 let cachedKey = ''
 let cachedClient: BridgeClient | undefined
@@ -55,32 +54,44 @@ export const done = () => process.exit(failed ? 1 : 0)
 
 export const refOf = (s: any, pattern: RegExp): string | undefined => (s?.outline ?? s ?? '').split('\n').find((l: string) => pattern.test(l))?.match(/\[(e\d+)\]/)?.[1]
 
-export type Send = (method: string, params?: object) => Promise<any>
+type Send = ((method: string, params?: object) => Promise<any>) & { close: () => void }
 export function cdp(url: string): Send {
   const ws = new WebSocket(url)
   let n = 0
-  const waits = new Map<number, (m: any) => void>()
+  const waits = new Map<number, { resolve: (m: any) => void; reject: (e: Error) => void }>()
   ws.onmessage = (e) => {
     const m = JSON.parse(String(e.data))
-    waits.get(m.id)?.(m)
+    waits.get(m.id)?.resolve(m)
     waits.delete(m.id)
   }
-  const opened = new Promise((r) => (ws.onopen = r))
-  return async (method, params = {}) => {
+  const opened = new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve()
+    ws.onerror = () => reject(new Error('cdp socket error'))
+    ws.onclose = () => {
+      reject(new Error('cdp socket closed'))
+      for (const w of waits.values()) w.reject(new Error('cdp socket closed'))
+      waits.clear()
+    }
+  })
+  opened.catch(() => {})
+  const send = async (method: string, params: object = {}) => {
     await opened
     const id = ++n
+    const reply = new Promise((resolve, reject) => waits.set(id, { resolve, reject }))
     ws.send(JSON.stringify({ id, method, params }))
-    const m: any = await new Promise((r) => waits.set(id, r))
+    const m: any = await reply
     if (m.error) throw new Error(JSON.stringify(m.error))
     return m.result
   }
+  send.close = () => ws.close()
+  return send
 }
 
 export const targets = async (): Promise<any[]> => (await fetch(`${CDP}/json/list`)).json()
 export const openTarget = async (url: string): Promise<any> => (await fetch(`${CDP}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json()
-export const browser = async () => cdp((await (await fetch(`${CDP}/json/version`)).json()).webSocketDebuggerUrl)
+const browser = async () => cdp((await (await fetch(`${CDP}/json/version`)).json()).webSocketDebuggerUrl)
 export const pageTarget = async () => (await targets()).find((t) => t.type === 'page' && t.url.startsWith(PAGE))
-export const workerTarget = async () => (await targets()).find((t) => t.type === 'service_worker' && t.url.includes(EXT))
+const workerTarget = async () => (await targets()).find((t) => t.type === 'service_worker' && t.url.includes(EXT))
 
 // An extension page opened as a tab, which can send the extension the same messages its popup sends.
 // Its #driver suffix tells it apart from the real popup and the setup page.
@@ -119,12 +130,38 @@ export async function wakeWorker(): Promise<{ send: Send; target: any }> {
   throw new Error('extension worker not found')
 }
 
-// Closing the worker's target is how Chrome stops an idle worker.
+// Closing the worker's target is how Chrome stops an idle worker; verify a fresh worker context started.
+// An incoming debugger/tab event can wake the same ServiceWorkerVersion immediately with the same targetId,
+// so check that the in-memory marker is gone rather than requiring a new targetId.
 export async function restartWorker() {
-  const target = await workerTarget()
-  await (await browser())('Target.closeTarget', { targetId: target.id }).catch(() => {})
-  await Bun.sleep(500)
-  return wakeWorker()
+  const old = await workerTarget()
+  if (!old) throw new Error('extension worker not found before restart')
+  const mark = cdp(old.webSocketDebuggerUrl)
+  await evaluate(mark, 'self.__workerAlive = 1')
+  mark.close()
+  const b = await browser()
+  try {
+    await b('Target.closeTarget', { targetId: old.id })
+    if (!(await until(async () => {
+      const cur = await workerTarget()
+      if (!cur || cur.id !== old.id) return true
+      const probe = cdp(cur.webSocketDebuggerUrl)
+      try {
+        if ((await evaluate(probe, 'typeof self.__workerAlive')) === 'undefined') return true
+      } catch {
+        return true
+      } finally {
+        probe.close()
+      }
+      await b('Target.closeTarget', { targetId: cur.id }).catch(() => {})
+      return false
+    }))) throw new Error('extension worker did not stop')
+  } finally {
+    b.close()
+  }
+  const fresh = await wakeWorker()
+  if ((await evaluate(fresh.send, 'typeof self.__workerAlive')) !== 'undefined') throw new Error('extension worker kept old state')
+  return fresh
 }
 
 export const evaluate = async (send: Send, expression: string) =>

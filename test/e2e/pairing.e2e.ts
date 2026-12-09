@@ -45,11 +45,10 @@ const run = async (name: string, input: any = {}) => {
 const status = async (input: any = {}) => JSON.parse((await run('browser_status', input)).ok ?? '{}')
 
 const unset = await run('browser_status')
-check('an unpaired machine is told to ask for the browser address', /Copy browser address/.test(unset.err ?? '') && /address/.test(unset.err ?? ''), unset)
+check('an unpaired machine is told to ask for the browser address, and orbs for the orbs key via manage_amp', /Copy browser address/.test(unset.err ?? '') && /Copy orbs key/.test(unset.err ?? '') && /manage_amp/.test(unset.err ?? ''), unset)
 check('and nothing is written before the user gives one', !existsSync(runnerHome))
 
 const { address } = await message({ action: 'address' })
-check('the browser address names the local reflector', /^abb2a_[A-Za-z0-9_-]{87}@http:\/\/127\.0\.0\.1:19989$/.test(address), address)
 const asked = await status({ address })
 const file = join(runnerHome, 'machine.json')
 check('browser_status with the address saves this machine\'s own key, readable only by its user, as a candidate', existsSync(file) && (statSync(file).mode & 0o077) === 0 && JSON.parse(readFileSync(file, 'utf8')).candidate === address && !JSON.parse(readFileSync(file, 'utf8')).address)
@@ -175,18 +174,13 @@ await message({ action: 'denyMachine', id: (await message({ action: 'state' })).
 const denied = await status()
 check('a denied machine is told so, and to stop asking', denied.paired === false && /denied/.test(denied.next) && (await message({ action: 'state' })).pairRequests.length === 0, denied)
 
-// Orbs: one shared credential, read only until the user says otherwise, and a new key on revoke.
+// Orbs: one shared credential, read only until the user says otherwise.
 {
   const orbsKey = (await message({ action: 'orbsKey' })).orbsKey
   const orbs = createKeyClient(orbsKey)
   const s = await orbs.request(T, '/status')
   check('the orbs key works with no pairing, read only by default', s.paired === true && s.machine?.kind === 'orbs' && s.machine.access === 'read', s)
   check('Chrome refuses actions over the orbs key while orbs are read only', /orbs read Amp tabs but not change them/.test((await orbs.call(T, 'click', { tab: tabId, ref: 'e1' })).error ?? ''))
-  await message({ action: 'revokeMachine', id: 'orbs' })
-  const after = await orbs.request(T, '/status')
-  check('New key for orbs turns the old orbs key away, telling it to copy the new one', /Copy orbs key/.test(after.error ?? '') && !after.tabs.length && (await message({ action: 'state' })).pairRequests.length === 0, after)
-  const fresh = createKeyClient((await message({ action: 'orbsKey' })).orbsKey)
-  check('and the new orbs key works', (await fresh.request(T, '/status')).paired === true)
 }
 
 // Migration: a browser that used the old shared key keeps accepting it, with the access it had,

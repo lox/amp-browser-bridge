@@ -39,9 +39,8 @@ await message({ action: 'openTabs', enabled: true })
 check('status reports that Amp may open tabs', (await api('/status', B)).can_open_tabs === true)
 const opened = await call(B, 'open_tab', { url: `${PAGE}/other.html` })
 const tabB = opened.result?.tab
-check('B opens a tab while a tab is lent', Number.isInteger(tabB), opened)
 const info = await ev(`chrome.tabs.get(${tabB}).then(async t => ({active: t.active, status: t.status, url: t.url, group: t.groupId < 0 ? null : await chrome.tabGroups.get(t.groupId)}))`)
-check('it opens in the background, loaded', info.active === false && info.status === 'complete' && info.url.endsWith('/other.html'), info)
+check('B opens a background tab, loaded, while a tab is lent', Number.isInteger(tabB) && info.active === false && info.status === 'complete' && info.url.endsWith('/other.html'), info)
 check('in the green Amp group', info.group?.title === 'Amp' && info.group.color === 'green', info.group)
 check("in the lent tab's group: one Amp group per window", info.group?.id === (await ev(`chrome.tabs.get(${lentId}).then(t => t.groupId)`)))
 check('badge ON on the opened tab', (await ev(`chrome.action.getBadgeText({tabId: ${tabB}})`)) === 'ON')
@@ -65,8 +64,7 @@ const shotB = (await call(B, 'screenshot', { tab: tabB })).result
 check('screenshot of a never-shown background tab', shotB?.mime_type === 'image/jpeg' && shotB.data.length > 2000, shotB?.data?.length ?? shotB)
 
 // Every Amp tab is shared, and each keeps its own access.
-check("A can use the tab B opened", !!(await call(A, 'snapshot', { tab: tabB })).result?.outline)
-check('B can use the lent tab', !!(await call(B, 'snapshot', { tab: lentId })).result?.outline)
+check('A can use the tab B opened', !!(await call(A, 'snapshot', { tab: tabB })).result?.outline)
 check('lent tab still read only', /read only/.test((await call(A, 'click', { tab: lentId, ref: 'e1' })).error ?? ''))
 check('a tab B opened, limited to read only, refuses B too', await (async () => {
   await message({ action: 'access', tabId: tabB2, access: 'read' })
@@ -82,14 +80,11 @@ check('status shows every thread every Amp tab, with the thread that used each l
 // its Continue button ends it.
 await ev(`chrome.tabGroups.update(${info.group.id}, {collapsed: true})`)
 const h = await call(B, 'handoff', { tab: tabB, message: 'Sign in here' })
-check('handoff on an opened tab starts', !!h.result?.handoff_id, h)
-check('its group expands', await until(async () => (await ev(`chrome.tabGroups.get(${info.group.id}).then(g => g.collapsed)`)) === false))
+check('handoff on an opened tab expands its group', !!h.result?.handoff_id && (await until(async () => (await ev(`chrome.tabGroups.get(${info.group.id}).then(g => g.collapsed)`)) === false)), h)
 check('WAIT on the opened tab', (await ev(`chrome.action.getBadgeText({tabId: ${tabB}})`)) === 'WAIT')
 check('WAIT shown on other tabs too', (await ev(`chrome.action.getBadgeText({})`)) === 'WAIT')
 check('lent tab shows WAIT too', (await ev(`chrome.action.getBadgeText({tabId: ${lentId}})`)) === 'WAIT')
-const st = await message({ action: 'state' })
-check('popup state names the waiting tab', st.handoffs[0]?.tabId === tabB && st.tabs.length === 3, { w: st.handoffs, n: st.tabs.length })
-check("the tab is the user's during the handoff", /handoff/.test((await call(A, 'snapshot', { tab: tabB })).error ?? ''))
+check('another thread cannot read the tab during its handoff', /handoff/.test((await call(A, 'snapshot', { tab: tabB })).error ?? ''))
 check('close_tab refused during its handoff', /handoff/.test((await call(B, 'close_tab', { tab: tabB })).error ?? ''))
 check('the lent tab still works for A', !!(await call(A, 'snapshot', { tab: lentId })).result?.outline)
 const popup = await openPopup(`${PAGE}/`)

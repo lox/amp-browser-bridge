@@ -10,11 +10,12 @@ await message({ action: 'openTabs', enabled: true })
 const count = (): Promise<number> => ev('chrome.tabs.query({}).then(t => t.length)')
 const agentTabs = async () => ((await api('/status', A)).tabs as { tab: number; opened_by_amp: boolean }[]).filter((t) => t.opened_by_amp)
 
-for (const url of ['https://chromewebstore.google.com/detail/x', 'https://chrome.google.com/webstore/devconsole']) {
+{
+  const url = 'https://chromewebstore.google.com/detail/x'
   const before = await count()
   const r = await call(A, 'open_tab', { url })
-  check(`open_tab ${url}: refused as a permanent Chrome rule, known outcome`, /never lets extensions control Chrome Web Store/.test(r.error ?? '') && !r.unknown, r)
-  check(`open_tab ${url}: no tab opened`, (await count()) === before && (await agentTabs()).length === 0)
+  check('open_tab to the Web Store: refused as a permanent Chrome rule, known outcome', /never lets extensions control Chrome Web Store/.test(r.error ?? '') && !r.unknown, r)
+  check('open_tab to the Web Store: no tab opened', (await count()) === before && (await agentTabs()).length === 0)
 }
 
 // A redirect into the Web Store fails only after the tab opened; the extension closes it.

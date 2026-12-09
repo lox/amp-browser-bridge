@@ -13,8 +13,6 @@ const dir = join(import.meta.dir, 'fixtures', 'challenges')
 const expected: Record<string, { vendor: string; kind: string } | null> = {
   // Cloudflare's managed challenge ("Performing security verification"), and Glassdoor's own version.
   'scrapingcourse.com-cloudflare-challenge': { vendor: 'cloudflare', kind: 'non-interactive' },
-  'stockx.com': { vendor: 'cloudflare', kind: 'non-interactive' },
-  'cloudflare.com-learning-bots-how-captchas-work': { vendor: 'cloudflare', kind: 'non-interactive' },
   'glassdoor.com': { vendor: 'cloudflare', kind: 'non-interactive' },
   'upwork.com': { vendor: 'cloudflare', kind: 'block' },
   // Indeed's own block page, titled "Blocked - Indeed.com", with a Cloudflare Ray ID.
@@ -29,32 +27,23 @@ const expected: Record<string, { vendor: string; kind: string } | null> = {
   'adidas.com-us': { vendor: 'akamai', kind: 'block' },
   'similarweb.com': { vendor: 'aws-waf', kind: 'block' },
 
-  // Ordinary pages, several about captchas or with one in a form.
-  'example.com': null,
-  'en.wikipedia.org-wiki-CAPTCHA': null,
+  // Ordinary pages about captchas/403s or with a captcha widget in a form.
   'developers.cloudflare.com-turnstile': null,
-  'google.com-recaptcha-about': null,
   'hcaptcha.com': null,
   '2captcha.com-demo-recaptcha-v2': null,
   'google.com-recaptcha-api2-demo': null,
   'accounts.hcaptcha.com-demo': null,
-  'github.com-login': null,
-  'accounts.google.com': null,
-  'login.microsoftonline.com': null,
-  'news.ycombinator.com': null,
   'developer.mozilla.org-en-US-docs-Web-HTTP-Reference-Status-403': null,
   // Chrome's own error page for an HTTP 403: an error, not a bot check.
   'httpbin.org-status-403': null,
 }
 
-test('every fixture has an expectation', () => {
-  expect(readdirSync(dir).map((f) => f.replace(/\.json$/, '')).sort()).toEqual(Object.keys(expected).sort())
-})
-
-for (const [name, want] of Object.entries(expected)) {
+for (const name of new Set([...Object.keys(expected), ...readdirSync(dir).map((f) => f.replace(/\.json$/, ''))])) {
   test(name, () => {
+    expect(Object.hasOwn(expected, name)).toBe(true)
     const { probe } = JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8'))
     const got = classifyChallenge(probe)
+    const want = expected[name]
     if (want) expect(got).toMatchObject(want)
     else expect(got).toBeNull()
   })

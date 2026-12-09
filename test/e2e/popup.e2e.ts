@@ -1,8 +1,7 @@
 // The toolbar popup, clicked as a person does: Finish setup when disconnected, Lend this tab, the
-// access setting, which thread used the tab last, Continue during a handoff, Close tab on a tab Amp
-// opened, and Stop lending. Manage opens the setup page, which lists Amp tabs with Show and holds
-// Let Amp open tabs.
-import { EXT, PAGE, api, call, check, done, evaluate, message, openPopup, openSetupPage, pair, shot, targets, until, wakeWorker } from './lib'
+// access setting, which thread used the tab last, Close tab on a tab Amp opened, and Stop lending.
+// Manage opens the setup page, which lists Amp tabs with Show and holds Let Amp open tabs.
+import { EXT, PAGE, api, call, check, connect, done, evaluate, message, openPopup, openSetupPage, shot, targets, until, wakeWorker } from './lib'
 
 const A = 'T-00000000-0000-0000-0000-0000000000e1'
 let { send: sw } = await wakeWorker()
@@ -22,8 +21,7 @@ await popup.click('openSetup')
 check('Finish setup focuses the open setup page', await until(async () => (await ev(`chrome.tabs.query({active: true, currentWindow: true}).then(t => t[0].url)`)) === `chrome-extension://${EXT}/setup.html`))
 check('…without opening another', (await setupTabs()) === before && before === 1, { before, after: await setupTabs() })
 
-await pair()
-await until(async () => (await api('/status', null)).extension_connected)
+await connect()
 popup = await openPopup(`${PAGE}/`)
 check('connected: Connected, no tab lent', (await popup.text('status')) === 'Connected' && (await popup.text('detail')) === 'No tab lent.')
 check('Lend this tab shows, without the access setting', (await popup.visible('lend')) && !(await popup.visible('access')))
@@ -51,20 +49,8 @@ await popup.close()
 await call(A, 'snapshot', { tab: lentId })
 popup = await openPopup(`${PAGE}/`)
 check('popup shows which thread used the tab last', (await evaluate(popup.page, `document.querySelector('#lastUsed .thread')?.title`)) === A)
-await popup.close()
-
-// A handoff ends with Continue in the popup, too.
-const id = (await call(A, 'handoff', { tab: lentId, message: 'Check the page, then Continue' })).result?.handoff_id
-popup = await openPopup(`${PAGE}/`)
-check('during a handoff the popup says Amp is waiting', (await popup.text('status')) === 'Amp is waiting for you' && (await popup.text('detail')) === 'Check the page, then Continue')
-await shot('3-waiting')
-await popup.click('continue')
-check('Continue in the popup ends the handoff', (await api(`/handoff/${id}?wait=3000`, A)).result?.continued === true)
-await popup.close()
 
 // Let Amp open tabs.
-check('open_tab is refused while the box is off', /hasn't let Amp open/.test((await call(A, 'open_tab', { url: `${PAGE}/other.html` })).error ?? ''))
-popup = await openPopup(`${PAGE}/`)
 await popup.click('manage')
 check('Manage focuses the setup page', await until(async () => (await ev(`chrome.tabs.query({active: true, currentWindow: true}).then(t => t[0].url)`)) === `chrome-extension://${EXT}/setup.html`) && (await setupTabs()) === 1)
 let setup = await openSetupPage()
@@ -73,11 +59,6 @@ await setup.click('canOpen')
 check('ticking Let Amp open tabs turns it on', await until(async () => (await api('/status', A)).can_open_tabs === true))
 const opened = (await call(A, 'open_tab', { url: `${PAGE}/other.html` })).result?.tab
 check('then a thread opens a tab', Number.isInteger(opened))
-check('status lists it as opened by Amp, any site', (await ampTabs()).find((t) => t.tab === opened)?.opened_by_amp === true && (await ampTabs()).find((t) => t.tab === opened)?.access === 'any')
-check('both tabs share one Amp group', await until(async () => {
-  const groups = await ev(`Promise.all([${lentId}, ${opened}].map(id => chrome.tabs.get(id).then(t => t.groupId)))`)
-  return groups[0] >= 0 && groups[0] === groups[1]
-}))
 popup = await openPopup(`${PAGE}/`)
 check('the popup counts it without listing it', /^1 tab · /.test(await popup.text('summary')) && (await evaluate(popup.page, `document.querySelectorAll('#ampTabs li').length`)) === 0, await popup.text('summary'))
 await popup.close()

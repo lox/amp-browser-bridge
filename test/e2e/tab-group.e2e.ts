@@ -1,28 +1,30 @@
-// The per-tab badge and the green "Amp" tab group, and where Stop puts the tab back.
-import { PAGE, check, done, evaluate, message, pair, restartWorker, wakeWorker } from './lib'
+// The per-tab badge and the green "Amp" tab group, where Stop puts a tab back, and how a worker
+// restart or extension reload treats the Amp group versus a green "Amp" group the user made.
+import { PAGE, check, connect, done, evaluate, message, reloadExtension, restartWorker, until, wakeWorker } from './lib'
 
 let { send: sw } = await wakeWorker()
 const ev = (expression: string) => evaluate(sw, expression)
 const groupOf = (id: number) => ev(`chrome.tabs.get(${id}).then(t => t.groupId < 0 ? null : chrome.tabGroups.get(t.groupId)).then(g => g && {title: g.title, color: g.color, id: g.id})`)
 const badge = (id: number) => ev(`chrome.action.getBadgeText({tabId: ${id}})`)
-await pair()
-await Bun.sleep(800)
+await connect()
 
-// The tab we lend starts inside the user's own "Work" group.
+// The lent tab starts inside the user's "Work" group; another tab sits in a green "Amp" group of the user's own.
 const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 const other = await ev(`chrome.tabs.create({url: '${PAGE}/other.html', active: false}).then(t => t.id)`)
+const mine = await ev(`chrome.tabs.create({url: '${PAGE}/other.html?mine', active: false}).then(t => t.id)`)
+const mineGroup = await ev(`chrome.tabs.group({tabIds: [${mine}]}).then(g => chrome.tabGroups.update(g, {title: 'Amp', color: 'green'})).then(g => g.id)`)
 const workGroup = await ev(`chrome.tabs.group({tabIds: [${lentId}]}).then(g => chrome.tabGroups.update(g, {title: 'Work', color: 'blue'})).then(g => g.id)`)
-// A global badge, as 0.1.0 left behind; the worker clears it when it starts.
-await ev(`chrome.action.setBadgeText({text: 'ON'})`)
-;({ send: sw } = await restartWorker())
-await Bun.sleep(800)
 
 await message({ action: 'lend', tabId: lentId })
 const g = await groupOf(lentId)
-check('lent tab is in a green "Amp" group', g?.title === 'Amp' && g.color === 'green', g)
-check('the Amp group is a new group, not Work', g?.id !== workGroup)
-check('badge ON on the lent tab', (await badge(lentId)) === 'ON')
-check('no badge on another tab', (await badge(other)) === '', await badge(other))
+check("lent tab is in a new green \"Amp\" group, not Work or the user's", g?.title === 'Amp' && g.color === 'green' && g.id !== workGroup && g.id !== mineGroup, g)
+
+// A global badge (as 0.1.0 left behind) is cleared on worker startup, while an active lend keeps its group and ON badge.
+await ev(`chrome.action.setBadgeText({text: 'ON'})`)
+;({ send: sw } = await restartWorker())
+check('badge ON on the lent tab and cleared on other tabs', await until(async () => (await badge(lentId)) === 'ON' && (await badge(other)) === ''))
+check('worker restart while lent keeps the Amp group', (await message({ action: 'state' })).tabs.length === 1 && (await groupOf(lentId))?.id === g?.id)
+
 await message({ action: 'stop', tabId: lentId })
 const back = await groupOf(lentId)
 check('stop puts the tab back in a "Work" group (recreated, same colour)', back?.title === 'Work' && back.color === 'blue', back)
@@ -33,13 +35,20 @@ await message({ action: 'lend', tabId: other })
 await message({ action: 'stop', tabId: other })
 check('ungrouped tab returns ungrouped', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === -1)
 await message({ action: 'lend', tabId: other })
-const mine = await ev(`chrome.tabs.group({tabIds: [${other}]})`)
+const movedGroup = await ev(`chrome.tabs.group({tabIds: [${other}]})`)
 await message({ action: 'stop', tabId: other })
-check('user-moved tab stays where the user put it', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === mine)
+check('user-moved tab stays where the user put it', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === movedGroup)
 
 // A tab left in a green Amp group with nothing lent, then lent: when that lend ends it leaves the group.
-await ev(`chrome.tabGroups.update(${mine}, {title: 'Amp', color: 'green'})`)
+await ev(`chrome.tabGroups.update(${movedGroup}, {title: 'Amp', color: 'green'})`)
 await message({ action: 'lend', tabId: other })
 await message({ action: 'stop', tabId: other })
 check('a tab lent from a leftover Amp group returns ungrouped', (await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`)) === -1, await ev(`chrome.tabs.get(${other}).then(t => t.groupId)`))
+
+// Reload on chrome://extensions wipes session storage without Stop: startup puts the lent tab back in Work
+// while leaving the user's own green "Amp" group untouched.
+await message({ action: 'lend', tabId: lentId })
+;({ send: sw } = await reloadExtension())
+check('after extension reload the lent tab is back in Work', await until(async () => { const r = await groupOf(lentId); return r?.title === 'Work' && r.color === 'blue' }), await groupOf(lentId))
+check("the user's own green \"Amp\" group is untouched", (await groupOf(mine))?.id === mineGroup)
 done()

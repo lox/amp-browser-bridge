@@ -44,6 +44,13 @@ on its own); `test/scope.test.ts` runs both sides on the same cases, so change t
 | An effect that may have reached the page makes a failure `unknown` | `effects.sent` in `commands.js` and the tools |
 | Read-modify-write of shared state | a lock from `serial()` in `store.js`, one per state |
 
+## Tests
+
+- Logic that needs no page, such as `scope.js` or `parseKey`, gets a `bun test` unit test (`test/extension.test.ts` loads the worker's modules); reserve `bun run e2e` (`test/e2e/*.e2e.ts`) for real pages, frames, Chrome, plugin, and reflector interactions that isolated tests cannot establish.
+- Before adding a test or `check()`, identify the specific behaviour, a credible mistake it catches, and an expected result justified independently of the implementation; to prove a check covers a change, break the code on purpose and watch the check fail.
+- Protect observable contracts rather than internal structure or storage keys, and do not reproduce implementation logic in assertions or mocks.
+- Remove temporary development scaffolding rather than keeping it as tests; mark a check for a known bug with `known()`, and never delete or weaken a failing check to pass CI.
+
 ## Testing end to end
 
 Test every change to `extension/`, `plugin/` or `relay/` with `bun run e2e` before you hand it
@@ -54,16 +61,9 @@ fresh local reflector for each `test/e2e/*.e2e.ts`.
   whole-screen screenshots (tab strip, popup, setup page). Look at them for UI changes.
 - Drive the extension as a person does, with the helpers in `test/e2e/lib.ts`: `openPopup()` for
   the toolbar popup, `reloadExtension()` for Reload in `chrome://extensions`, `showTab()`,
-  `trustedClick()`, `message()` for popup actions with no button to click. The service worker is
+  `trustedClick()`, `connect()`, and `message()` for popup actions with no button to click. The service worker is
   ES modules, so its functions can't be called from a test.
-- Add a check to the script that covers the behaviour, or a new script, rather than a one-off.
-  Mark a check for a known bug with `known()`, never by loosening it. A check should guard
-  something no other check does; setup that must work, such as `connect()`, throws instead.
-- When you add, rename or remove a script, update its seconds in `test/e2e/run.ts`, which
-  shares scripts out across Buildkite's parallel jobs.
-- Logic that needs no page, such as `scope.js` or `parseKey`, gets a `bun test` unit test
-  (`test/extension.test.ts` loads the worker's modules); anything that depends on a real page,
-  frames or Chrome's behaviour belongs in e2e.
-- To prove a check covers a change, break the code on purpose and watch the check fail.
+- Extend the existing `test/e2e/*.e2e.ts` journey that already sets up the state rather than starting a new browser for adjacent checks; each check must guard something no other check does, and setup that must work, such as `connect()`, throws instead.
+- When you add, rename or remove a script, update its `seconds` in `test/e2e/run.ts`, which shares scripts out across Buildkite's parallel jobs.
 - Never set the user's real `BROWSER_BRIDGE_*` personal secrets or deploy `relay/` to production
   from a test or without explicit approval.
