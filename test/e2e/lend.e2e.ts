@@ -158,6 +158,27 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('direct-focus operations still reject unrelated overlays', /covers/.test(fieldCovered.error ?? '') && (await evaluate(pg, 'document.getElementById("labelled-field").value')) === beforeOverlay, fieldCovered)
   await evaluate(pg, 'document.getElementById("overlay").style.display = "none"')
 }
+{
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', \`
+    <fieldset disabled>
+      <legend><input id="short" aria-label="Short" maxlength="3" value="old"></legend>
+      <select id="locked" aria-label="Locked"><option>A<option>B</select>
+    </fieldset>
+    <div id="host"></div>\`)
+    window.root = document.querySelector('#host').attachShadow({mode:'closed'})
+    root.innerHTML = '<input aria-label="Nested">'`)
+  const fields = (await call(A, 'snapshot')).result
+  const locked = await call(A, 'select', { ref: refOf(fields, /combobox "Locked"/), value: 'B' })
+  check('a disabled fieldset prevents changing its select', /disabled/.test(locked.error) && locked.unknown === false && await evaluate(pg, `document.querySelector('#locked').value === 'A'`), locked)
+  const ref = refOf(fields, /textbox "Short"/)
+  const long = await call(A, 'type', { ref, text: 'ab😀', submit: true })
+  check('type refuses a value Chrome would truncate before submitting', /maxlength/i.test(long.error) && long.unknown === false && await evaluate(pg, `document.querySelector('#short').value === 'old'`), long)
+  const fits = await call(A, 'fill', { ref, value: 'a😀' })
+  check('a field in the first legend accepts exactly maxlength UTF-16 units', fits.result && await evaluate(pg, `document.querySelector('#short').value === 'a😀'`), fits)
+  const nested = await call(A, 'fill', { ref: refOf(fields, /textbox "Nested"/), value: 'hello' })
+  check('fill reaches the textbox inside a closed shadow root', nested.result && await evaluate(pg, `root.firstChild.value === 'hello'`), nested)
+}
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)
 check('navigate on the same site', (await call(A, 'navigate', { url: `${PAGE}/other.html` })).result?.url === `${PAGE}/other.html`)

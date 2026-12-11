@@ -103,25 +103,18 @@ export function hitMatches(h, fallback, controls) {
   return "label";
 }
 
-export function hasFocus() {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active === this;
-}
-
-/** Focuses the element, selecting its contents if `select`, and says whether it really has focus. */
-export function focusAndCheck(select) {
-  this.focus();
-  if (select && typeof this.select === "function") this.select();
-  else if (select && this.isContentEditable) {
+/** With no action, check only: never reclaim focus after the page moved it. */
+export function hasFocus(action) {
+  if (action) this.focus();
+  if (action === "select" && typeof this.select === "function") this.select();
+  else if (action === "select" && this.isContentEditable) {
     const range = document.createRange();
     range.selectNodeContents(this);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   }
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active === this;
+  // The document sees only the host. The field can see its own root even when closed.
+  return this.getRootNode().activeElement === this && !this.shadowRoot?.activeElement;
 }
 
 /** What a coordinate click would hit, for its approval prompt; `controls` is CONTROLS from hittest.js. */
@@ -191,13 +184,15 @@ export function inspectPointHit(controls) {
   return {role, name, identity};
 }
 
-/** Whether typing into a node changes it: an enabled, writable text field, contenteditable, or EditContext. */
-export function acceptsText() {
+/** Return the native UTF-16 limit, -1 for unlimited, or null for a non-writable target. */
+export function textLimit() {
   if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
-    const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"];
-    return !this.disabled && !this.readOnly && !(this instanceof HTMLInputElement && NOT_TEXT.includes(this.type));
+    if (this.matches(":disabled") || this.readOnly) return null;
+    if (this instanceof HTMLTextAreaElement || ["text", "search", "tel", "url", "email", "password"].includes(this.type)) return this.maxLength;
+    if (["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"].includes(this.type)) return null;
+    return -1;
   }
-  return this.isContentEditable || !!this.editContext;
+  return this.isContentEditable || this.editContext ? -1 : null;
 }
 
 /** An editor box's text, ignoring whitespace, which editors redraw. */

@@ -2,7 +2,7 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, focusAndCheck, hasFocus, isSecret} from "./page.js";
+import {editorBoxOf, editorText, hasFocus, isSecret, textLimit} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
@@ -77,15 +77,19 @@ async function replaceText(target, lend, ref, text, effects) {
   const box = await editorBox(at, backendNodeId);
   await uncovered(at, box || backendNodeId, ref, false, !!box);
   const before = box && await isolated(at, box, editorText);
-  if (!await isolated(at, backendNodeId, acceptsText)) {
+  const limit = await isolated(at, backendNodeId, textLimit);
+  if (limit == null) {
     throw new Error(`${ref} doesn't take typing (it is read only, disabled or not a text field), so nothing was typed. Take a new snapshot and use its textbox.`);
+  }
+  if (!box && limit >= 0 && text.replace(/\r\n/g, "\n").length > limit) {
+    throw new Error(`The text exceeds ${ref}'s maxlength of ${limit}, so nothing was typed.`);
   }
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
   await effects.admit();
   effects.sent = true;
-  const focused = await isolated(at, backendNodeId, focusAndCheck, {value: true});
+  const focused = await isolated(at, backendNodeId, hasFocus, {value: "select"});
   if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
   // The editor holds its text itself, so selecting its input selects nothing: select all as a
   // person does, with the keys the editor's own keymap reads on this platform.
@@ -212,7 +216,7 @@ export async function press(target, lend, ref, key, doc, url, focused, effects) 
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
     await effects.admit();
     effects.sent = true;
-    if (!await isolated(at, backendNodeId, focusAndCheck, {value: false})) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
+    if (!await isolated(at, backendNodeId, hasFocus, {value: "focus"})) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
   }
   await effects.admit();
   effects.sent = true;
@@ -230,7 +234,7 @@ export async function select(target, lend, ref, value, effects) {
   effects.sent = true;
   const found = await isolated(at, backendNodeId, function (wanted) {
     if (!(this instanceof HTMLSelectElement)) return {error: "is not a <select>. For a custom dropdown, click it, then click the option"};
-    if (this.disabled) return {error: "is disabled"};
+    if (this.matches(":disabled")) return {error: "is disabled"};
     const norm = (s) => s.replace(/\s+/g, " ").trim();
     const options = [...this.options];
     const option = options.find((o) => o.value === wanted) || options.find((o) => norm(o.label) === norm(wanted)) ||
