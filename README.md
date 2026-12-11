@@ -108,9 +108,9 @@ Check **Setup and status** (**Manage** in the popup) first. Each failing check e
 | `browser_wait_for` | Wait up to 20s for text, a URL, or an element by role and name |
 | `browser_scroll` | Scroll the page |
 | `browser_click`, `browser_type`, `browser_navigate` | Click (by `ref` or hit-tested viewport `{ x, y }` with visual approval crop), type, or navigate (URLs that trigger a download return `download`) |
-| `browser_fill` | Fill a field, hiding password and one-time-code values in prompts and results. `browser_type` and `browser_fill` also replace all the text in a code editor (CodeMirror 5 and 6, Ace) through its textbox, and fail rather than report success when a field doesn't take the text; Monaco isn't supported yet |
+| `browser_fill` | Fill a field, hiding password and one-time-code values in prompts and results. `browser_type` and `browser_fill` refuse text that exceeds a field's `maxlength` before typing or submitting. They also replace all the text in a code editor (CodeMirror 5 and 6, Ace) through its textbox; Monaco isn't supported yet |
 | `browser_press` | Press a key (`Enter`, `Escape`, `Tab`, etc.) on an element or the focused target |
-| `browser_select` | Select a `<select>` option by value or label |
+| `browser_select` | Select an enabled option by value or label. A disabled `<fieldset>` also disables its selects outside the first legend. |
 | `browser_handoff` | Hand the tab back to you and wait up to 30m for **Continue** (re-attaches if an earlier call disconnected) |
 
 Every page tool takes a required `tab` ID, from `browser_status` or `browser_open_tab`. A thread's first read (`browser_snapshot`, `browser_screenshot` or `browser_wait_for`) asks to **read**, or to **read and act**; its first action asks to **act** if it can't yet. Each answer covers that thread in every Amp tab, on every site its tabs allow, until the plugin restarts; another thread asks for itself.

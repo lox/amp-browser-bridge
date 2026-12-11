@@ -103,14 +103,7 @@ export function hitMatches(h, fallback, controls) {
   return "label";
 }
 
-export function hasFocus() {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active === this;
-}
-
-/** Focuses the element, selecting its contents if `select`, and says whether it really has focus. */
-export function focusAndCheck(select) {
+export function focusField(select) {
   this.focus();
   if (select && typeof this.select === "function") this.select();
   else if (select && this.isContentEditable) {
@@ -119,9 +112,6 @@ export function focusAndCheck(select) {
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   }
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active === this;
 }
 
 /** What a coordinate click would hit, for its approval prompt; `controls` is CONTROLS from hittest.js. */
@@ -191,11 +181,16 @@ export function inspectPointHit(controls) {
   return {role, name, identity};
 }
 
-/** Whether typing into a node changes it: an enabled, writable text field, contenteditable, or EditContext. */
-export function acceptsText() {
+/** Return false for a non-writable target, or the limit Chrome would truncate at. */
+export function acceptsText(singleLineLength, multilineLength) {
   if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
-    const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"];
-    return !this.disabled && !this.readOnly && !(this instanceof HTMLInputElement && NOT_TEXT.includes(this.type));
+    if (this.matches(":disabled") || this.readOnly) return false;
+    if (["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"].includes(this.type)) return false;
+    if (this.maxLength >= 0) {
+      if (this instanceof HTMLTextAreaElement && multilineLength > this.maxLength) return this.maxLength;
+      if (["text", "search", "tel", "url", "email", "password"].includes(this.type) && singleLineLength > this.maxLength) return this.maxLength;
+    }
+    return true;
   }
   return this.isContentEditable || !!this.editContext;
 }

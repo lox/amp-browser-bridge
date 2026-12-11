@@ -158,6 +158,39 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('direct-focus operations still reject unrelated overlays', /covers/.test(fieldCovered.error ?? '') && (await evaluate(pg, 'document.getElementById("labelled-field").value')) === beforeOverlay, fieldCovered)
   await evaluate(pg, 'document.getElementById("overlay").style.display = "none"')
 }
+{
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', \`
+    <fieldset disabled>
+      <legend><input id="short" aria-label="Short" maxlength="3" value="old"></legend>
+      <select id="locked" aria-label="Locked"><option>A<option>B</select>
+    </fieldset>
+    <div id="host"></div>\`)
+    window.root = document.querySelector('#host').attachShadow({mode:'closed'})
+    root.innerHTML = '<input aria-label="Nested"><div role="combobox" aria-label="Delegate" tabindex="0"></div><textarea aria-label="Lines" maxlength="3"></textarea>'
+    window.inner = root.querySelector('div').attachShadow({mode:'closed', delegatesFocus:true})
+    inner.innerHTML = '<input aria-label="Receiver" style="width:100%">'`)
+  const fields = (await call(A, 'snapshot')).result
+  const locked = await call(A, 'select', { ref: refOf(fields, /combobox "Locked"/), value: 'B' })
+  check('a disabled fieldset prevents changing its select', /disabled/.test(locked.error) && locked.unknown === false && await evaluate(pg, `document.querySelector('#locked').value === 'A'`), locked)
+  const ref = refOf(fields, /textbox "Short"/)
+  const long = await call(A, 'type', { ref, text: 'ab😀', submit: true })
+  check('type refuses a value Chrome would truncate before submitting', /maxlength/i.test(long.error) && long.unknown === false && await evaluate(pg, `document.querySelector('#short').value === 'old'`), long)
+  const fits = await call(A, 'fill', { ref, value: 'a😀' })
+  check('a field in the first legend accepts exactly maxlength UTF-16 units', fits.result && await evaluate(pg, `document.querySelector('#short').value === 'a😀'`), fits)
+  const pasted = await call(A, 'fill', { ref, value: 'abc\n' })
+  check('a trailing newline does not count in a single-line field', pasted.result && await evaluate(pg, `document.querySelector('#short').value === 'abc'`), pasted)
+  const lines = await call(A, 'fill', { ref: refOf(fields, /textbox "Lines"/), value: 'abc\n' })
+  check('a trailing newline counts in a textarea', /maxlength/i.test(lines.error) && lines.unknown === false, lines)
+  const nested = await call(A, 'fill', { ref: refOf(fields, /textbox "Nested"/), value: 'hello' })
+  check('fill reaches the textbox inside a closed shadow root', nested.result && await evaluate(pg, `root.firstChild.value === 'hello'`), nested)
+  await evaluate(pg, `root.firstChild.blur(); root.firstChild.onfocus = () => root.firstChild.maxLength = 3
+    window.entered = false; root.firstChild.onkeydown = e => { if (e.key === 'Enter') window.entered = true }`)
+  const changed = await call(A, 'type', { ref: refOf(fields, /textbox "Nested"/), text: 'abcdef', submit: true })
+  check('a limit lowered on focus prevents insertion and Enter', /maxlength/i.test(changed.error) && changed.unknown === true && await evaluate(pg, `root.firstChild.value === 'hello' && !entered`), changed)
+  const delegated = await call(A, 'press', { ref: refOf(fields, /combobox "Delegate"/), key: 'x' })
+  check('press refuses a closed shadow host that delegates focus to another input', /did not take focus/.test(delegated.error) && await evaluate(pg, `inner.activeElement === inner.firstChild && !inner.firstChild.value`), delegated)
+}
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)
 check('navigate on the same site', (await call(A, 'navigate', { url: `${PAGE}/other.html` })).result?.url === `${PAGE}/other.html`)
