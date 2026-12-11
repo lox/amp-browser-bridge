@@ -2,9 +2,9 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {editorBoxOf, editorText, hasFocus, isSecret, textLimit} from "./page.js";
+import {acceptsText, editorBoxOf, editorText, focusField, isSecret} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
-import {documentID, focusedState, resolveRef} from "./identity.js";
+import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
 import {pointState, uncovered} from "./hittest.js";
 import {CHALLENGE_WAIT_MS, withChallenge} from "./bot-check.js";
@@ -69,6 +69,10 @@ export async function click(target, lend, ref, rawX, rawY, token, effects) {
 /** The box of the code editor whose hidden input this is (see editorBoxOf), or 0 for an ordinary field. */
 const editorBox = async (target, backendNodeId) => (await isolatedNodes(target, backendNodeId, editorBoxOf))[0] ?? 0;
 
+async function hasFocus(at, backendNodeId) {
+  return (await activeNodeInFrame(at))?.backendNodeId === backendNodeId;
+}
+
 /** Replaces a field's contents; browser_type and browser_fill differ only in what they report. */
 async function replaceText(target, lend, ref, text, effects) {
   const {backendNodeId, at} = await resolveRef(target, lend, ref);
@@ -77,26 +81,30 @@ async function replaceText(target, lend, ref, text, effects) {
   const box = await editorBox(at, backendNodeId);
   await uncovered(at, box || backendNodeId, ref, false, !!box);
   const before = box && await isolated(at, box, editorText);
-  const limit = await isolated(at, backendNodeId, textLimit);
-  if (limit == null) {
-    throw new Error(`${ref} doesn't take typing (it is read only, disabled or not a text field), so nothing was typed. Take a new snapshot and use its textbox.`);
+  // Editors handle paste themselves. For native fields count UTF-16 units as Chrome does.
+  const normalized = box ? "" : text.replace(/\r\n/g, "\n");
+  let single = normalized.length;
+  while (single && (normalized[single - 1] === "\n" || normalized[single - 1] === "\r")) single--;
+  async function checkField() {
+    const accepted = await isolated(at, backendNodeId, acceptsText, {value: single}, {value: normalized.length});
+    if (typeof accepted === "number") throw new Error(`The text exceeds ${ref}'s maxlength of ${accepted}, so nothing was typed.`);
+    if (!accepted) throw new Error(`${ref} doesn't take typing (it is read only, disabled or not a text field), so nothing was typed. Take a new snapshot and use its textbox.`);
   }
-  if (!box && limit >= 0 && text.replace(/\r\n/g, "\n").length > limit) {
-    throw new Error(`The text exceeds ${ref}'s maxlength of ${limit}, so nothing was typed.`);
-  }
+  await checkField();
   // Focus and select in an isolated world, without bringing the tab to the front, and check that
   // the field really has focus: the page can't redirect it there, but its own handlers could.
   // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
   await effects.admit();
   effects.sent = true;
-  const focused = await isolated(at, backendNodeId, hasFocus, {value: "select"});
-  if (!focused) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
+  await isolated(at, backendNodeId, focusField, {value: true});
+  if (!box) await checkField(); // Focus handlers can change maxlength.
+  if (!await hasFocus(at, backendNodeId)) throw new Error(`${ref} did not take focus. Take a new snapshot.`);
   // The editor holds its text itself, so selecting its input selects nothing: select all as a
   // person does, with the keys the editor's own keymap reads on this platform.
   if (box) {
     const mac = (await chrome.runtime.getPlatformInfo()).os === "mac";
     await sendKey(target, {key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: mac ? MODIFIERS.Meta : MODIFIERS.Control, commands: ["selectAll"]});
-    if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
+    if (!await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
   }
   // Editors indent typed lines and close brackets as they go, but take pasted text as it is: so
   // paste into one, and type only if nothing on the page handled the paste. Clearing one is Delete.
@@ -108,11 +116,11 @@ async function replaceText(target, lend, ref, text, effects) {
   }, {value: text}));
   if (!pasted) {
     // The page could move focus in a paste handler without taking the paste.
-    if (box && !await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
+    if (box && !await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} before typing; check the page.`);
     await cdp(target, "Input.insertText", {text});
   }
   // The page could still move focus between the check and the insert; then the outcome is unknown.
-  if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
+  if (!await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
   // An editor can drop input it doesn't understand: say so rather than report success. Its text
   // must change and end with the new last line. Some draw on the next frame.
   if (box) {
@@ -132,7 +140,7 @@ async function replaceText(target, lend, ref, text, effects) {
 
 /** Presses Enter to submit, only while the field just typed into still has focus. */
 async function submitFrom(target, at, backendNodeId, ref) {
-  if (!await isolated(at, backendNodeId, hasFocus)) throw new Error(`Focus moved away from ${ref} after typing, so Enter wasn't pressed; check the page.`);
+  if (!await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} after typing, so Enter wasn't pressed; check the page.`);
   await sendKey(target, parseKey("Enter"));
 }
 
@@ -216,7 +224,8 @@ export async function press(target, lend, ref, key, doc, url, focused, effects) 
     // focus() runs the page's own handlers, so from here a failure leaves the outcome unknown.
     await effects.admit();
     effects.sent = true;
-    if (!await isolated(at, backendNodeId, hasFocus, {value: "focus"})) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
+    await isolated(at, backendNodeId, focusField, {value: false});
+    if (!await hasFocus(at, backendNodeId)) throw new Error(`${ref} did not take focus, so no key was pressed. Take a new snapshot.`);
   }
   await effects.admit();
   effects.sent = true;

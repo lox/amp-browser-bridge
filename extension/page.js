@@ -103,18 +103,15 @@ export function hitMatches(h, fallback, controls) {
   return "label";
 }
 
-/** With no action, check only: never reclaim focus after the page moved it. */
-export function hasFocus(action) {
-  if (action) this.focus();
-  if (action === "select" && typeof this.select === "function") this.select();
-  else if (action === "select" && this.isContentEditable) {
+export function focusField(select) {
+  this.focus();
+  if (select && typeof this.select === "function") this.select();
+  else if (select && this.isContentEditable) {
     const range = document.createRange();
     range.selectNodeContents(this);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   }
-  // The document sees only the host. The field can see its own root even when closed.
-  return this.getRootNode().activeElement === this && !this.shadowRoot?.activeElement;
 }
 
 /** What a coordinate click would hit, for its approval prompt; `controls` is CONTROLS from hittest.js. */
@@ -184,15 +181,18 @@ export function inspectPointHit(controls) {
   return {role, name, identity};
 }
 
-/** Return the native UTF-16 limit, -1 for unlimited, or null for a non-writable target. */
-export function textLimit() {
+/** Return false for a non-writable target, or the limit Chrome would truncate at. */
+export function acceptsText(singleLineLength, multilineLength) {
   if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
-    if (this.matches(":disabled") || this.readOnly) return null;
-    if (this instanceof HTMLTextAreaElement || ["text", "search", "tel", "url", "email", "password"].includes(this.type)) return this.maxLength;
-    if (["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"].includes(this.type)) return null;
-    return -1;
+    if (this.matches(":disabled") || this.readOnly) return false;
+    if (["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"].includes(this.type)) return false;
+    if (this.maxLength >= 0) {
+      if (this instanceof HTMLTextAreaElement && multilineLength > this.maxLength) return this.maxLength;
+      if (["text", "search", "tel", "url", "email", "password"].includes(this.type) && singleLineLength > this.maxLength) return this.maxLength;
+    }
+    return true;
   }
-  return this.isContentEditable || this.editContext ? -1 : null;
+  return this.isContentEditable || !!this.editContext;
 }
 
 /** An editor box's text, ignoring whitespace, which editors redraw. */

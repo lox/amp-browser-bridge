@@ -63,7 +63,7 @@ export async function resolveRef(target, lend, ref) {
 }
 
 /** Deepest activeElement in `cur`, piercing both open and closed shadow roots via CDP. */
-async function activeNodeInFrame(cur) {
+export async function activeNodeInFrame(cur) {
   const executionContextId = await world(cur);
   let rootObjectId = null;
   let last = null;
@@ -81,7 +81,8 @@ async function activeNodeInFrame(cur) {
     const {node} = await cdp(cur, "DOM.describeNode", {objectId: result.objectId, depth: 0, pierce: true});
     last = node;
     const closedShadow = node.shadowRoots?.[0];
-    if (!closedShadow) break;
+    if (!closedShadow || closedShadow.shadowRootType === "user-agent") break;
+    if (i === 15) throw new Error("Too many nested shadow roots to verify focus.");
     rootObjectId = (await cdp(cur, "DOM.resolveNode", {backendNodeId: closedShadow.backendNodeId, executionContextId})).object.objectId;
   }
   return last;
