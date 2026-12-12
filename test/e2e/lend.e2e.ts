@@ -202,6 +202,18 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
 }
 {
   const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', '<input type="email" multiple id="recipients" aria-label="Recipients">')
+    window.submissions = []; recipients.onkeydown = e => { if (e.key === 'Enter') submissions.push(recipients.value) }`)
+  const ref = refOf((await call(A, 'snapshot')).result, /textbox "Recipients"/)
+  const value = 'first@example.com, next@example.com'
+  const kept = await call(A, 'fill', { ref, value, submit: true })
+  check('Chrome can trim email separators without suppressing Enter', kept.result?.submitted && await evaluate(pg, `submissions.length === 1 && submissions[0] === 'first@example.com,next@example.com'`), kept)
+  await evaluate(pg, `recipients.oninput = () => { recipients.value = 'first@example.com' }`)
+  const lost = await call(A, 'type', { ref, text: value, submit: true })
+  check('losing a recipient still prevents Enter', lost.unknown === true && await evaluate(pg, `recipients.value === 'first@example.com' && submissions.length === 1`), lost)
+}
+{
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
   await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', '<div role="button" tabindex="0" id="switcher" aria-label="Switcher"></div><input id="destination" type="number" aria-label="Count">')
     switcher.attachShadow({mode:'closed'}).innerHTML = '<span>Switcher</span>'`)
   const fields = (await call(A, 'snapshot')).result

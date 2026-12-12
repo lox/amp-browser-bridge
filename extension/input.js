@@ -124,8 +124,15 @@ async function replaceText(target, lend, ref, text, effects) {
   // beforeinput can cancel or truncate an edit. Compare in the page so the stored value never leaves it.
   if (!box && !await isolated(at, backendNodeId, function (expected, end) {
     if (this instanceof HTMLTextAreaElement) return this.value === expected;
-    if (this instanceof HTMLInputElement) return this.value === expected.slice(0, end).replace(/\n/g, " ");
-    return true;
+    if (!(this instanceof HTMLInputElement)) return true;
+    const line = expected.slice(0, end).replace(/\n/g, " ");
+    if (this.type !== "email") return this.value === line;
+    // Let Chrome trim each address, without treating rejected numbers as empty input.
+    const email = document.createElement("input");
+    email.type = "email";
+    email.multiple = this.multiple;
+    email.value = line;
+    return this.value === email.value;
   }, {value: normalized}, {value: single})) {
     throw new Error(`${ref} didn't keep the requested text. Check the field before continuing; Enter wasn't pressed.`);
   }
