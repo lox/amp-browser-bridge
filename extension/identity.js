@@ -68,15 +68,22 @@ export async function activeNodeInFrame(cur) {
   let rootObjectId = null;
   let last = null;
   for (let i = 0; i < 16; i++) {
-    const {result} = rootObjectId
+    const {result, exceptionDetails} = rootObjectId
       ? await cdp(cur, "Runtime.callFunctionOn", {
           objectId: rootObjectId,
-          functionDeclaration: "function () { let a = this.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; }",
+          // A null activeElement means the host itself only if it still holds focus.
+          functionDeclaration: `function () {
+            if (this.host.getRootNode().activeElement !== this.host) throw new Error("Focus moved");
+            let a = this.activeElement;
+            while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+            return a;
+          }`,
         })
       : await cdp(cur, "Runtime.evaluate", {
           contextId: executionContextId,
           expression: "(() => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; })()",
         });
+    if (exceptionDetails) throw new Error("Could not verify keyboard focus. Check the page before continuing.");
     if (!result.objectId) break;
     const {node} = await cdp(cur, "DOM.describeNode", {objectId: result.objectId, depth: 0, pierce: true});
     last = node;
