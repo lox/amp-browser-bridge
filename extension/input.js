@@ -2,7 +2,7 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, focusField, isSecret} from "./page.js";
+import {acceptsText, editorBoxOf, editorText, focusField, isSecret, keptText} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
@@ -122,18 +122,7 @@ async function replaceText(target, lend, ref, text, effects) {
   // The page could still move focus between the check and the insert; then the outcome is unknown.
   if (!await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
   // beforeinput can cancel or truncate an edit. Compare in the page so the stored value never leaves it.
-  if (!box && !await isolated(at, backendNodeId, function (expected, end) {
-    if (this instanceof HTMLTextAreaElement) return this.value === expected;
-    if (!(this instanceof HTMLInputElement)) return true;
-    const line = expected.slice(0, end).replace(/\n/g, " ");
-    if (this.type !== "email") return this.value === line;
-    // Let Chrome trim each address, without treating rejected numbers as empty input.
-    const email = document.createElement("input");
-    email.type = "email";
-    email.multiple = this.multiple;
-    email.value = line;
-    return this.value === email.value;
-  }, {value: normalized}, {value: single})) {
+  if (!box && !await isolated(at, backendNodeId, keptText, {value: normalized}, {value: single})) {
     throw new Error(`${ref} didn't keep the requested text. Check the field before continuing; Enter wasn't pressed.`);
   }
   // An editor can drop input it doesn't understand: say so rather than report success. Its text

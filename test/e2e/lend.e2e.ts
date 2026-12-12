@@ -211,6 +211,13 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   await evaluate(pg, `recipients.oninput = () => { recipients.value = 'first@example.com' }`)
   const lost = await call(A, 'type', { ref, text: value, submit: true })
   check('losing a recipient still prevents Enter', lost.unknown === true && await evaluate(pg, `recipients.value === 'first@example.com' && submissions.length === 1`), lost)
+  await evaluate(pg, `recipients.oninput = null; submissions.length = 0`)
+  const international = 'First@bücher.de, next@example.com'
+  const encoded = await call(A, 'type', { ref, text: international, submit: true })
+  check('Chrome can encode an international email domain without suppressing Enter', encoded.result?.submitted && await evaluate(pg, `submissions.length === 1 && submissions[0] === 'First@xn--bcher-kva.de,next@example.com'`), encoded)
+  await evaluate(pg, `recipients.oninput = () => { recipients.value = 'first@xn--bcher-kva.de,next@example.com' }`)
+  const rewritten = await call(A, 'fill', { ref, value: international, submit: true })
+  check('a changed mailbox still prevents Enter on an international domain', rewritten.unknown === true && await evaluate(pg, `submissions.length === 1 && recipients.value.startsWith('first@')`), rewritten)
 }
 {
   const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
