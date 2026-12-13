@@ -80,14 +80,14 @@ export function isSecret() {
 /**
  * Whether a click at the hit node `h` reaches this element: true when `h` is the element or inside
  * it, "label" when `h` is in a label for it whose click passes through nothing else that acts, and
- * false otherwise. At a point inside the element that isn't the centre of its own box (`fallback`),
- * a control or focusable element nested between them would take the click instead. `controls` is
+ * false otherwise. For clicks and fallback points, reject a nested control or focusable element
+ * that would take the click instead, even at the centre of the target. `controls` is
  * the CONTROLS selector from hittest.js.
  */
-export function hitMatches(h, fallback, controls) {
+export function hitMatches(h, rejectNested, controls) {
   for (let n = h; n; n = n.parentNode || n.host) {
     if (n !== this) continue;
-    if (fallback) for (let m = h; m !== this; m = m.parentNode || m.host) if (m.matches?.(controls + ", [tabindex]")) return false;
+    if (rejectNested) for (let m = h; m !== this; m = m.parentNode || m.host) if (m.matches?.(controls + ", [tabindex]")) return false;
     return true;
   }
   const label = h.closest?.("label");

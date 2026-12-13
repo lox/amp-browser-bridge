@@ -41,7 +41,7 @@ async function describeNodeBrief(frame, backendNodeId) {
 }
 
 /** Candidate viewport points inside `node`: true quad centres (`primary: true`), then visible-clipped fallbacks. */
-async function candidatePoints(target, node, view) {
+async function candidatePoints(target, node, view, forClick) {
   let {quads} = await cdp(target, "DOM.getContentQuads", {backendNodeId: node}).catch(() => ({quads: []}));
   if (!quads?.length) {
     const model = await cdp(target, "DOM.getBoxModel", {backendNodeId: node}).then((r) => r.model, () => null);
@@ -65,6 +65,11 @@ async function candidatePoints(target, node, view) {
       if (r - l >= 8 && b - t >= 8) {
         for (const [fx, fy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
           push(l + (r - l) * fx, t + (b - t) * fy, false);
+        }
+        if (forClick) {
+          // The disclosure arrow can be the only part outside a link in a summary.
+          push(l + 4, (t + b) / 2, false);
+          push(r - 4, (t + b) / 2, false);
         }
       }
     } else if (maxX > minX && maxY > minY) {
@@ -119,17 +124,24 @@ export async function uncovered(target, backendNodeId, ref, forClick = false, ed
     // The box is relative to the visual viewport, but getNodeForLocation takes document coordinates:
     // add where that viewport is, or on a scrolled or pinch-zoomed page the check looks elsewhere.
     const {cssVisualViewport: view} = await cdp(target, "Page.getLayoutMetrics");
-    const points = await candidatePoints(target, node, view);
+    const points = await candidatePoints(target, node, view, forClick);
     if (!points.length) {
       if (recordBlocker && !blocker) blocker = `Nothing visible is at ${ref} (something covers or hides it)`;
       return false;
     }
+    let decorations;
     for (const {x, y, primary} of points) {
       const hit = await cdp(target, "DOM.getNodeForLocation", {x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false}).catch(() => null);
       if (!hit?.backendNodeId) continue;
       // What's on top may be in another frame, such as a dialog over this one: then it isn't the node.
       let ok = await (editor ? isolated(target, backendNodeId, hitInEditor, {node: hit.backendNodeId})
-        : isolated(target, backendNodeId, hitMatches, {node: hit.backendNodeId}, {value: !(primary && node === backendNodeId)}, {value: CONTROLS})).catch(() => false);
+        : isolated(target, backendNodeId, hitMatches, {node: hit.backendNodeId}, {value: forClick || !primary || node !== backendNodeId}, {value: CONTROLS})).catch(() => false);
+      // Chrome can hit a CSS focus ring that has no JS node. Only the target's own
+      // ::before and ::after dispatch to it, not a covering element's decorations.
+      if (!ok && node === backendNodeId && !editor) {
+        decorations ??= (await cdp(target, "DOM.describeNode", {backendNodeId, depth: 0})).node.pseudoElements ?? [];
+        ok = decorations.some((p) => p.backendNodeId === hit.backendNodeId && ["before", "after"].includes(p.pseudoType));
+      }
       // Native input hits don't redirect activation through a label's potentially different ancestors.
       if (forClick && ok === "label") ok = !await labelFocusHasListeners(target, hit.backendNodeId).catch(() => true);
       if (!ok) {
