@@ -190,6 +190,61 @@ check('page shows the submission', snap.outline.includes('"Submitted: hello"'), 
   check('a limit lowered on focus prevents insertion and Enter', /maxlength/i.test(changed.error) && changed.unknown === true && await evaluate(pg, `root.firstChild.value === 'hello' && !entered`), changed)
   const delegated = await call(A, 'press', { ref: refOf(fields, /combobox "Delegate"/), key: 'x' })
   check('press refuses a closed shadow host that delegates focus to another input', /did not take focus/.test(delegated.error) && await evaluate(pg, `inner.activeElement === inner.firstChild && !inner.firstChild.value`), delegated)
+  await evaluate(pg, `root.firstChild.onfocus = null; root.firstChild.maxLength = 6
+    root.firstChild.onbeforeinput = () => { root.firstChild.maxLength = 3 }`)
+  const cut = await call(A, 'fill', { ref: refOf(fields, /textbox "Nested"/), value: 'abcdef', submit: true })
+  check('a limit lowered in beforeinput leaves a partial edit but never sends Enter', cut.unknown === true && await evaluate(pg, `root.firstChild.value === 'abc' && !entered`), cut)
+  await evaluate(pg, `root.firstChild.onbeforeinput = e => e.preventDefault(); window.entered = false`)
+  const ignored = await call(A, 'type', { ref: refOf(fields, /textbox "Nested"/), text: 'xyz', submit: true })
+  check('a cancelled replacement of the same length does not submit the old value', ignored.unknown === true && /didn't keep/.test(ignored.error) && await evaluate(pg, `root.firstChild.value === 'abc' && !entered`), ignored)
+  const multiline = await call(A, 'fill', { ref: refOf(fields, /textbox "Lines"/), value: 'a\r\nb' })
+  check('a textarea keeps a normalized line break', multiline.result && await evaluate(pg, `root.querySelector('textarea').value === 'a\\nb'`), multiline)
+}
+{
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', '<input type="email" multiple id="recipients" aria-label="Recipients">')
+    window.submissions = []; recipients.onkeydown = e => { if (e.key === 'Enter') submissions.push(recipients.value) }`)
+  const ref = refOf((await call(A, 'snapshot')).result, /textbox "Recipients"/)
+  const value = 'first@example.com, next@example.com'
+  const kept = await call(A, 'fill', { ref, value, submit: true })
+  check('Chrome can trim email separators without suppressing Enter', kept.result?.submitted && await evaluate(pg, `submissions.length === 1 && submissions[0] === 'first@example.com,next@example.com'`), kept)
+  await evaluate(pg, `recipients.oninput = () => { recipients.value = 'first@example.com' }`)
+  const lost = await call(A, 'type', { ref, text: value, submit: true })
+  check('losing a recipient still prevents Enter', lost.unknown === true && await evaluate(pg, `recipients.value === 'first@example.com' && submissions.length === 1`), lost)
+  await evaluate(pg, `recipients.oninput = null; submissions.length = 0`)
+  const international = 'First@bücher.de, next@example.com'
+  const encoded = await call(A, 'type', { ref, text: international, submit: true })
+  check('Chrome can encode an international email domain without suppressing Enter', encoded.result?.submitted && await evaluate(pg, `submissions.length === 1 && submissions[0] === 'First@xn--bcher-kva.de,next@example.com'`), encoded)
+  await evaluate(pg, `recipients.oninput = () => { recipients.value = 'first@xn--bcher-kva.de,next@example.com' }`)
+  const rewritten = await call(A, 'fill', { ref, value: international, submit: true })
+  check('a changed mailbox still prevents Enter on an international domain', rewritten.unknown === true && await evaluate(pg, `submissions.length === 1 && recipients.value.startsWith('first@')`), rewritten)
+}
+{
+  const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
+  await evaluate(pg, `document.body.insertAdjacentHTML('afterbegin', '<div role="button" tabindex="0" id="switcher" aria-label="Switcher"></div><input id="destination" type="number" aria-label="Count">')
+    switcher.attachShadow({mode:'closed'}).innerHTML = '<span>Switcher</span>'`)
+  const fields = (await call(A, 'snapshot')).result
+  const invalid = await call(A, 'type', { ref: refOf(fields, /spinbutton "Count"/), text: 'oops' })
+  check('typing rejected by a number field is not reported as successful', invalid.unknown === true && /didn't keep/.test(invalid.error) && await evaluate(pg, `destination.value === ''`), invalid)
+  const host = refOf(fields, /button "Switcher"/)
+  const steady = await call(A, 'press', { ref: host, key: '7' })
+  check('a closed shadow host can receive a key itself', steady.result && await evaluate(pg, `document.activeElement === switcher`), steady)
+  await evaluate(pg, `switcher.blur()`)
+  // Move focus between the real Chrome replies for the host and its shadow root.
+  await evaluate(sw, `globalThis.send = chrome.debugger.sendCommand
+    chrome.debugger.sendCommand = async (target, method, params) => {
+      const reply = await send(target, method, params)
+      if (method === 'DOM.describeNode' && reply.node.attributes?.includes('switcher')) {
+        await send(target, 'Runtime.evaluate', {expression: 'if (document.activeElement === switcher) destination.focus()'})
+      }
+      return reply
+    }`)
+  try {
+    const moved = await call(A, 'press', { ref: host, key: '7' })
+    check('a host that lost focus during inspection cannot send a key to the next field', moved.unknown === true && await evaluate(pg, `document.activeElement === destination && !destination.value`), moved)
+  } finally {
+    await evaluate(sw, `chrome.debugger.sendCommand = globalThis.send; delete globalThis.send`)
+  }
 }
 check('navigate to another site refused', /limited to http:\/\/127.0.0.1:8765/.test((await call(A, 'navigate', { url: 'https://example.com/' })).error ?? ''))
 const staleRef = refOf(snap, /button "Press me"/)

@@ -195,6 +195,33 @@ export function acceptsText(singleLineLength, multilineLength) {
   return this.isContentEditable || !!this.editContext;
 }
 
+export function keptText(expected, end) {
+  if (this instanceof HTMLTextAreaElement) return this.value === expected;
+  if (!(this instanceof HTMLInputElement)) return true;
+  const line = expected.slice(0, end).replace(/\n/g, " ");
+  if (this.type !== "email") return this.value === line;
+  const email = document.createElement("input");
+  email.type = "email";
+  email.multiple = this.multiple;
+  email.value = line;
+  if (this.value === email.value) return true;
+  // Assignment trims addresses, but only live edits encode international domains.
+  // Never let URL parsing drop a path, port or other part of the requested address.
+  const encoded = email.value.split(",").map((address) => {
+    const [local, domain, extra] = address.split("@");
+    if (!local || !domain || extra !== undefined || !/\P{ASCII}/u.test(domain)) return address;
+    if (!/^[\p{L}\p{M}\p{N}.\-]+$/u.test(domain)) return address;
+    try {
+      // A fixed suffix keeps the URL parser from treating numeric labels as IPv4.
+      const host = new URL(`https://${domain}.invalid`).hostname;
+      return `${local}@${host.slice(0, -".invalid".length)}`;
+    } catch {
+      return address;
+    }
+  });
+  return this.value === encoded.join(",");
+}
+
 /** An editor box's text, ignoring whitespace, which editors redraw. */
 export function editorText() {
   return this.textContent.replace(/\s+/g, "");

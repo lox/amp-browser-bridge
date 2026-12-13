@@ -2,7 +2,7 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, focusField, isSecret} from "./page.js";
+import {acceptsText, editorBoxOf, editorText, focusField, isSecret, keptText} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
@@ -82,9 +82,9 @@ async function replaceText(target, lend, ref, text, effects) {
   await uncovered(at, box || backendNodeId, ref, false, !!box);
   const before = box && await isolated(at, box, editorText);
   // Editors handle paste themselves. For native fields count UTF-16 units as Chrome does.
-  const normalized = box ? "" : text.replace(/\r\n/g, "\n");
+  const normalized = box ? "" : text.replace(/\r\n?/g, "\n");
   let single = normalized.length;
-  while (single && (normalized[single - 1] === "\n" || normalized[single - 1] === "\r")) single--;
+  while (single && normalized[single - 1] === "\n") single--;
   async function checkField() {
     const accepted = await isolated(at, backendNodeId, acceptsText, {value: single}, {value: normalized.length});
     if (typeof accepted === "number") throw new Error(`The text exceeds ${ref}'s maxlength of ${accepted}, so nothing was typed.`);
@@ -121,6 +121,10 @@ async function replaceText(target, lend, ref, text, effects) {
   }
   // The page could still move focus between the check and the insert; then the outcome is unknown.
   if (!await hasFocus(at, backendNodeId)) throw new Error(`Focus moved away from ${ref} while typing; check where the text went.`);
+  // beforeinput can cancel or truncate an edit. Compare in the page so the stored value never leaves it.
+  if (!box && !await isolated(at, backendNodeId, keptText, {value: normalized}, {value: single})) {
+    throw new Error(`${ref} didn't keep the requested text. Check the field before continuing; Enter wasn't pressed.`);
+  }
   // An editor can drop input it doesn't understand: say so rather than report success. Its text
   // must change and end with the new last line. Some draw on the next frame.
   if (box) {
