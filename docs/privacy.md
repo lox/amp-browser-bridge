@@ -1,6 +1,6 @@
 # Privacy policy: Amp Browser Bridge
 
-_Last updated 6 December 2026._
+_Last updated 13 December 2026._
 
 Amp Browser Bridge is a Chrome extension that lets [Amp](https://ampcode.com) threads you run use
 the browser tabs you choose to lend, and tabs they open for you. This policy covers the extension
@@ -8,9 +8,14 @@ and its stateless ciphertext reflector. It is open source: <https://github.com/l
 
 ## What the extension reads
 
-Nothing until an Amp thread on a machine you paired (or an orb holding your orbs key) asks, and then only in tabs Amp works
-in: the tabs you lent with **Lend this tab**, and tabs a thread opens itself, which open in the
-background in a green **Amp** tab group. From each:
+Chrome tells the extension when a page opens a tab, window or popup. The extension checks the source
+tab and destination locally. A lent page automatically lends new pages on the same site, or on other
+sites if you chose **Any site**, even when you click the link yourself. This excludes links from
+embedded frames and pages opened from a tab during handoff. Stopping the original lend releases
+the pages it opened too.
+
+A paired machine or orb can request the following from lent pages and any background tabs you let
+Amp open:
 
 - **Page structure.** An accessibility outline of the page: roles, names and visible text. It
   leaves out what you typed into fields.

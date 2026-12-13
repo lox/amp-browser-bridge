@@ -82,6 +82,8 @@ Amp Browser Bridge lets your Amp threads use tabs of your real Chrome, with your
 
 You choose the tabs. A thread can read them and take screenshots. It can click, type and navigate only from machines you allow to act, and Amp asks you before each thread first reads or acts. When a step needs you, such as a login, 2FA or a payment, the thread hands the tab back, sees nothing while you type, and waits until you click Continue.
 
+Lending includes tabs, windows and popups the page opens on the same site, or other sites if you choose Any site. Windows opened during a handoff stay private. Stop lending the original tab to release the pages it opened too.
+
 A thread can also open pages itself. They open in background tabs, in a green "Amp" tab group, so they never take over the tab you're using.
 
 Requests and responses are end-to-end encrypted with forward secrecy; the reflector sees only ciphertext. The extension never reads your other tabs, history, cookies or passwords, and you can stop lending at any time.
@@ -121,13 +123,19 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **debugger**
 
   ```text copy Copy debugger
-  The extension attaches Chrome's debugger only to tabs Amp works in: tabs the user lends from the popup, and tabs an Amp thread opens itself in the background. It detaches from a tab when the user stops lending it, closes it, or clicks Cancel on Chrome's debugging bar. It uses the DevTools protocol to read the page's accessibility tree (Accessibility.getFullAXTree), take screenshots (Page.captureScreenshot), and check what is under a point before a click (DOM.getNodeForLocation, DOM.getBoxModel). Unless the user makes a tab or a machine read-only, it dispatches clicks and keystrokes (Input.dispatchMouseEvent, Input.dispatchKeyEvent, Input.insertText) and navigates (Page.navigate), and the Amp app asks the user before each one. Trusted input events and the full accessibility tree are not available through other extension APIs.
+  The extension attaches Chrome's debugger only to lent tabs, pages they open within the user's site limits, and tabs an Amp thread opens itself in the background. It detaches from a tab when the user stops lending it, closes it, or clicks Cancel on Chrome's debugging bar. It uses the DevTools protocol to read the page's accessibility tree (Accessibility.getFullAXTree), take screenshots (Page.captureScreenshot), and check what is under a point before a click (DOM.getNodeForLocation, DOM.getBoxModel). Unless the user makes a tab or a machine read-only, it dispatches clicks and keystrokes (Input.dispatchMouseEvent, Input.dispatchKeyEvent, Input.insertText) and navigates (Page.navigate) after the user allows the thread to act. Trusted input events and the full accessibility tree are not available through other extension APIs.
   ```
 
 - **tabs**
 
   ```text copy Copy tabs
   Reads the title and URL of the tabs Amp works in, to keep each on the site the user allowed and to tell the thread which page it is on, and notices when they navigate or close. Opens tabs in the background when an Amp thread asks for a page. Opens the extension's setup page, and finds it among open tabs to focus it instead of opening a second copy.
+  ```
+
+- **webNavigation**
+
+  ```text copy Copy webNavigation
+  Identifies the lent page that opened a new tab, window or popup, including links without an opener. Checks the requested and committed addresses locally against that page's site limit before extending the lend. No browsing history is stored.
   ```
 
 - **tabGroups**

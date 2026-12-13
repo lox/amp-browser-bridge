@@ -1,7 +1,7 @@
 // Amp tabs: the tabs the user lent and the tabs Amp opened, their records, the green Amp group,
 // lending, opening, closing and ending them, and the toolbar badge.
 import {serial, session, withStateLock} from "./store.js";
-import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
+import {WEB_STORE, isWebStore, requireLoadable, onLentSite} from "./scope.js";
 import {attach, cdp, thaw} from "./cdp.js";
 import {liveRequests} from "./machines.js";
 import {finishHandoff, getHandoffs} from "./handoff.js";
@@ -15,7 +15,7 @@ export const running = new Map();
 
 /**
  * Amp tabs: the tabs the user lent and the tabs Amp opened, all in the window's green Amp group.
- * {[tabId]: {tabId, opened, access, site, domain, lentAt, lastUsed, touched, groupId, previousGroup,
+ * {[tabId]: {tabId, parentId?, opened, access, site, domain, lentAt, lastUsed, touched, groupId, previousGroup,
  * closing}}. Any thread may use any Amp tab. access is "read", "site" (see onLentSite) or "any";
  * lastUsed {thread, at} names the thread that used it last; a tab Amp opened closes after
  * AGENT_TAB_IDLE_MS untouched.
@@ -49,10 +49,15 @@ export async function liveAmpTabs() {
   return out;
 }
 
+// Don't expose the title or URL of an off-site child while its release is in flight.
+export function childLeftSite(rec, url) {
+  return rec?.parentId != null && rec.access !== "any" && !onLentSite(rec, url);
+}
+
 /** What Amp sees of an Amp tab, or null when the tab is gone. */
 export async function tabInfo(rec, now = Date.now()) {
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
-  if (!tab) return null;
+  if (!tab || childLeftSite(rec, tab.url)) return null;
   return {
     tab: rec.tabId, title: tab.title || "", url: tab.url || "", access: rec.access, site: rec.site, domain: rec.domain || "", opened_by_amp: !!rec.opened,
     last_used_by: rec.lastUsed?.thread ?? null, ...(rec.lastUsed ? {idle_seconds: Math.round((now - rec.lastUsed.at) / 1000)} : {}),
@@ -138,12 +143,42 @@ async function siteOf(tabId) {
   return {site: domain ? `${page.protocol}//${domain}` : page.origin, domain};
 }
 
+// Capture consent when Chrome creates the target, not when a slow navigation finally commits.
+export async function lendingParent({sourceTabId, sourceFrameId, url, timeStamp}) {
+  const {ampTabs, handoffs} = await chrome.storage.session.get(["ampTabs", "handoffs"]);
+  const parent = ampTabs?.[sourceTabId];
+  if (!parent || parent.opened || sourceFrameId !== 0 || parent.lentAt > timeStamp || handoffs?.[sourceTabId]) return null;
+  const scope = {...parent, anyOrigin: parent.access === "any"};
+  requireLoadable(new URL(url), scope);
+  const source = await stillAmp(parent);
+  return source && onLentSite(scope, source.url) ? scope : null;
+}
+
+export async function lendChild(tabId, parent, url) {
+  try {
+    if (!parent || pending.has(tabId) || (await getAmpTabs())[tabId]) return;
+    requireLoadable(new URL(url), parent);
+    const tab = await chrome.tabs.get(tabId);
+    // Chrome groups link tabs at birth. Never pull a tab back after a drag out.
+    const source = await stillAmp(parent);
+    if (!source || !onLentSite(parent, source.url)) return;
+    const expectedGroup = source.windowId === tab.windowId ? parent.groupId : null;
+    if (tab.groupId !== (expectedGroup ?? -1)) return;
+    await lend(tabId, {parent, adopt: tab.groupId >= 0 ? tab.groupId : null});
+  } finally {
+    // Even private links can start inside the green group. Don't leave them looking lent.
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.groupId >= 0 && !pending.has(tabId) && !(await getAmpTabs())[tabId] && await isAmpGroup(tab.groupId)) await chrome.tabs.ungroup(tabId);
+  }
+}
+
 /**
  * Lends a tab: moves it into its window's Amp group, or with adopt, takes a tab the user dragged
  * into that group as it is, if it is still there.
  */
-export async function lend(tabId, {adopt = null, keep = false} = {}) {
+export async function lend(tabId, {adopt = null, keep = false, parent = null} = {}) {
   const tab = await chrome.tabs.get(tabId);
+  if (parent) requireLoadable(new URL(tab.url), parent);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
   if (running.get(tabId) > 0) throw new Error("Amp is using this tab right now. Try again in a moment.");
   // Keep this tab only keeps a tab Amp opened; on any other tab it does nothing at all. Checked on
@@ -152,11 +187,10 @@ export async function lend(tabId, {adopt = null, keep = false} = {}) {
   const previous = (await getAmpTabs())[tabId];
   if (keep && !previous?.opened) return;
   pending.add(tabId);
-  let kept = true;
+  let {groupId = null, previousGroup = null} = previous ?? {};
   try {
     await attach(tabId);
-    const {site, domain} = await siteOf(tabId);
-    let {groupId = null, previousGroup = null} = previous ?? {};
+    const {site, domain} = parent && !parent.anyOrigin ? parent : await siteOf(tabId);
     if (adopt != null) {
       groupId = adopt;
       // The user may have dragged it out again while the debugger attached.
@@ -170,23 +204,30 @@ export async function lend(tabId, {adopt = null, keep = false} = {}) {
       // green Amp group after an earlier lend ended: going back there would look lent with nothing lent.
       const before = tab.groupId >= 0 ? await chrome.tabGroups.get(tab.groupId).catch(() => null) : null;
       if (before && !looksAmp(before)) previousGroup = {id: before.id, title: before.title, color: before.color, windowId: before.windowId};
-      // Grouping fails only where Chromium has no tab groups; the lend still works there.
+      // Popup windows have no tab strip. Don't silently lend an unmarked normal window.
       groupId = await joinAmpGroup(tab, false).catch(() => null);
+      if (parent && groupId == null && (await chrome.windows.get(tab.windowId)).type !== "popup") return;
     }
     const now = Date.now();
     // Actions start allowed on this site, since the plugin asks before a thread first acts. Lending a tab
     // again keeps its access, on the site it is on now, and counts as the newest. Lending a tab Amp
     // opened keeps it open once Amp is done with it, with a lent tab's access.
     // Decided on the record as it is now, under its lock, so overlapping requests see each other.
-    kept = await updateAmpTabs((tabs) => {
+    const kept = await updateAmpTabs(async (tabs) => {
       const cur = tabs[tabId];
+      if (parent) {
+        const live = tabs[parent.tabId];
+        if (cur || live?.lentAt !== parent.lentAt || live.access !== parent.access || live.site !== parent.site || (await getHandoffs())[parent.tabId]) return false;
+        requireLoadable(new URL((await chrome.tabs.get(tabId)).url), parent);
+      }
       // Checked again under the lock: an overlapping Keep may have kept it meanwhile, and only
       // Lend on this site moves a lent tab's site.
       if (keep && !cur?.opened) return false;
       tabs[tabId] = {
         tabId, opened: false,
         // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
-        access: !cur ? "site" : !cur.opened || cur.access === "read" ? cur.access : "site",
+        access: parent?.access ?? (!cur ? "site" : !cur.opened || cur.access === "read" ? cur.access : "site"),
+        ...(parent && {parentId: parent.tabId}),
         ...(cur?.opened && cur.access !== "any" ? {site: cur.site, domain: cur.domain} : {site, domain}),
         lentAt: now, lastUsed: cur?.lastUsed ?? null, touched: now, groupId, previousGroup,
       };
@@ -197,8 +238,11 @@ export async function lend(tabId, {adopt = null, keep = false} = {}) {
     if (groupId != null) await updateAmpGroups((groups) => void (groups[tabId] = {tabId, groupId, previousGroup}));
   } finally {
     pending.delete(tabId);
+    if (parent && !(await getAmpTabs())[tabId]) {
+      await chrome.debugger.detach({tabId}).catch(() => {});
+      if (adopt == null) await ungroupTab({tabId, groupId, previousGroup});
+    }
   }
-  if (!kept) return;
   await forgetRefs(tabId);
   // A move out of the group while lending was ignored as the extension's own; check for one now.
   const rec = (await getAmpTabs())[tabId];
@@ -206,12 +250,32 @@ export async function lend(tabId, {adopt = null, keep = false} = {}) {
   await badge();
 }
 
+function tabTree(tabs, tabId) {
+  const ids = new Set([tabId]);
+  for (const id of ids) {
+    for (const rec of Object.values(tabs)) if (rec.parentId === id) ids.add(rec.tabId);
+  }
+  return [...ids].map((id) => tabs[id]).filter(Boolean);
+}
+
 const ACCESS = new Set(["read", "site", "any"]);
 export async function setAccess(tabId, access) {
   if (!ACCESS.has(access)) throw new Error(`Unknown access: ${access}`);
-  await updateAmpTabs((tabs) => {
-    if (tabs[tabId]) tabs[tabId].access = access;
+  const limited = await updateAmpTabs((tabs) => {
+    const parent = tabs[tabId];
+    if (!parent) return [];
+    parent.access = access;
+    if (access === "any") return [];
+    // Restrictions flow down, but a broader grant never upgrades an existing child.
+    const children = tabTree(tabs, tabId).slice(1);
+    for (const child of children) {
+      if (child.access !== "read") child.access = access;
+      child.site = parent.site;
+      child.domain = parent.domain;
+    }
+    return children;
   });
+  for (const child of limited) if (!await tabInfo(child)) await endTab(child.tabId);
 }
 
 /** Groups recorded in chrome.storage.local, {[tabId]: {tabId, groupId, previousGroup}}, so startup can undo them after a reload. */
@@ -247,17 +311,19 @@ async function ungroupTab(rec) {
  * leaves the Amp group for the group it was in before; without, it stays where the user put it.
  */
 export async function endTab(tabId, {ungroup = true, reason = "The tab is no longer an Amp tab."} = {}) {
-  const rec = await updateAmpTabs((tabs) => {
-    const r = tabs[tabId];
-    delete tabs[tabId];
-    return r;
+  // Revoke the whole tree in one write, before detaching any debugger or moving any tab.
+  const ended = await updateAmpTabs((tabs) => {
+    const records = tabTree(tabs, tabId);
+    for (const rec of records) delete tabs[rec.tabId];
+    return records;
   });
-  const handoff = (await getHandoffs())[tabId];
-  if (handoff) await finishHandoff(handoff.id, {error: reason});
-  if (rec) {
+  const handoffs = await getHandoffs();
+  for (const rec of ended) {
+    const tabId = rec.tabId;
+    if (handoffs[tabId]) await finishHandoff(handoffs[tabId].id, {error: reason});
     await forgetRefs(tabId);
     await chrome.action.setBadgeText({tabId, text: null}).catch(() => {});
-    if (ungroup) await ungroupTab(rec);
+    if (ungroup || rec !== ended[0]) await ungroupTab(rec);
     await updateAmpGroups((groups) => void delete groups[tabId]);
     await chrome.debugger.detach({tabId}).catch(() => {});
   }
