@@ -9,7 +9,7 @@ const SNAPSHOT_LIMIT = 120_000;
 const EDITABLE = new Set(["textbox", "searchbox", "spinbutton"]);
 
 const SKIP = new Set(["none", "generic", "InlineTextBox", "LineBreak"]);
-const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "menuitem", "tab", "option", "slider", "spinbutton", "listbox", "menuitemcheckbox", "menuitemradio", "treeitem"]);
+const INTERACTIVE = new Set(["button", "DisclosureTriangle", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "menuitem", "tab", "option", "slider", "spinbutton", "listbox", "menuitemcheckbox", "menuitemradio", "treeitem"]);
 
 const isEditableNode = (node, role = node.role?.value || "") =>
   EDITABLE.has(role) || !!node.properties?.some((p) => p.name === "editable" && p.value?.value);
@@ -417,9 +417,13 @@ async function outline(target, base, frames, nesting = 0) {
     }
     // Snapshots leave out what's typed in fields; the agent sees the field, not its contents.
     for (const p of node.properties || []) {
-      // checked is a tristate string, so "false" is truthy: only "true" is checked.
-      if (p.name === "checked") text += p.value?.value === "true" ? " (checked)" : p.value?.value === "mixed" ? " (mixed)" : "";
-      else if (["disabled", "expanded", "selected"].includes(p.name) && p.value?.value) text += ` (${p.name})`;
+      // Chrome's tristates are strings. An unpressed toggle is distinct from an ordinary button.
+      if (p.name === "checked" || p.name === "pressed") {
+        const state = p.value?.value;
+        if (state === "true") text += ` (${p.name})`;
+        else if (state === "mixed") text += " (mixed)";
+        else if (state === "false" && p.name === "pressed") text += " (not pressed)";
+      } else if (["disabled", "expanded", "selected"].includes(p.name) && p.value?.value) text += ` (${p.name})`;
     }
     const frame = role === "Iframe" && frames.get(`${target.sessionId ?? ""} ${node.backendDOMNodeId}`);
     // Ads are left out: they'd crowd the page with things nobody asked about.

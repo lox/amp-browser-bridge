@@ -103,7 +103,7 @@ Check **Setup and status** (**Manage** in the popup) first. Each failing check e
 | --- | --- |
 | `browser_status` | Pairing (pass the browser address as `address`), connection status, every Amp tab (lent or opened by Amp) with its access and the thread that used it last, whether Amp may open tabs, and handoff state |
 | `browser_open_tab`, `browser_close_tab` | Open a background Amp tab, or close one Amp opened |
-| `browser_snapshot` | Accessibility tree with element refs (`e12`), including elements a page makes clickable without a role (`clickable "Network"`), such as divs with a click handler or a pointer cursor, rows and header cells of grids that listen for their clicks, and elements in the Tab order. Same-site and cross-site iframes are read too, nested under their `Iframe` with its address (ad frames are left out) |
+| `browser_snapshot` | Accessibility tree with element refs (`e12`), including elements a page makes clickable without a role (`clickable "Network"`), such as divs with a click handler or a pointer cursor, rows and header cells of grids that listen for their clicks, and elements in the Tab order. Toggle buttons show `pressed`, `not pressed` or `mixed`. A `DisclosureTriangle` expands or collapses a section independently of links inside it. Same-site and cross-site iframes are read too, nested under their `Iframe` with its address (ad frames are left out) |
 | `browser_screenshot` | Viewport screenshot (JPEG) and CSS viewport dimensions (`width × height`) |
 | `browser_wait_for` | Wait up to 20s for text, a URL, or an element by role and name |
 | `browser_scroll` | Scroll the page |

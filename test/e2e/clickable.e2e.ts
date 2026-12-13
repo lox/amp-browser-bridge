@@ -63,4 +63,36 @@ check('clicking a row', (await out()) === 'Selected beta', await out())
   const typed = await call(A, 'type', { ref: ceRef, text: 'updated note' })
   check('a generic contenteditable gets a textbox ref without leaking its text and accepts typing', typed.result?.typed === ceRef && (await evaluate(page, `document.querySelector('[contenteditable]').textContent`)) === 'updated note', typed)
 }
+{
+  // MDN's sidebar puts a link inside the summary: the arrow opens the list, the link navigates.
+  await evaluate(page, `document.body.innerHTML = '<details><summary style="width:240px"><a href="#guides" style="display:inline-block;width:180px">Guides</a></summary>Topics</details>'`)
+  const before = (await call(A, 'snapshot')).result
+  const summary = refOf(before, /DisclosureTriangle "Guides"/)
+  const opened = await call(A, 'click', { ref: summary })
+  check('the summary expands without following its nested link', opened.result && await evaluate(page, `document.querySelector('details').open && !location.hash`), { opened, before })
+  const after = (await call(A, 'snapshot')).result
+  const link = await call(A, 'click', { ref: refOf(after, /link "Guides"/) })
+  check('the link inside an expanded summary remains independently clickable', link.result && await until(() => evaluate(page, `location.hash === '#guides' && document.querySelector('details').open`)), link)
+  await evaluate(page, `document.body.innerHTML = '<div role="button" aria-label="Card"><a href="#other" style="display:block">Other</a></div>'`)
+  const card = refOf((await call(A, 'snapshot')).result, /button "Card"/)
+  const covered = await call(A, 'click', { ref: card })
+  check('a nested link covering the whole button never receives its click', /covers/.test(covered.error) && covered.unknown === false && await evaluate(page, `location.hash === '#guides'`), covered)
+}
+{
+  await evaluate(page, `document.body.innerHTML = \`
+    <style>button {position:relative} button:focus::before, #cover::after {content:"";position:absolute;inset:-4px;z-index:2}</style>
+    <button aria-pressed="false" onclick="this.ariaPressed = this.ariaPressed !== 'true'">Mute</button>
+    <button aria-pressed="mixed">Bold</button><button>Play</button><div></div>\``)
+  const before = (await call(A, 'snapshot')).result
+  const toggle = await call(A, 'click', { ref: refOf(before, /button "Mute"/) })
+  const after = (await call(A, 'snapshot')).result
+  check('a toggle with an unchanged label reports the switch from off to on', toggle.result && before.outline.includes('button "Mute" (not pressed)') && after.outline.includes('button "Mute" (pressed)'), { before, after })
+  check('a mixed toggle is distinct from an ordinary button', after.outline.includes('button "Bold" (mixed)') && /button "Play"$/m.test(after.outline), after)
+  const ref = refOf(after, /button "Mute"/)
+  const off = await call(A, 'press', { ref, key: 'Space' })
+  check('a button’s own CSS focus ring does not block Space', off.result && await evaluate(page, `document.querySelector('button').ariaPressed === 'false'`), off)
+  await evaluate(page, `document.querySelector('div').id = 'cover'`)
+  const blocked = await call(A, 'click', { ref })
+  check('another element’s CSS overlay still blocks the toggle', blocked.unknown === false && /covers/.test(blocked.error), blocked)
+}
 done()
