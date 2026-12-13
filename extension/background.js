@@ -12,7 +12,7 @@ import {onLentSite} from "./scope.js";
 import {frameSessions} from "./cdp.js";
 import {allowMachine, denyMachine, getMachines, liveRequests, revokeMachine, setMachineAccess} from "./machines.js";
 import {connect, ensureConfig, focusOrOpenSetup, lastError, ready, reconnect, setRelay, socket} from "./transport.js";
-import {badge, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, liveAmpTabs, looksAmp, openingAllowed, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
+import {badge, childLeftSite, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, lendChild, lendingParent, liveAmpTabs, looksAmp, openingAllowed, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
 import {continueHandoff, finishHandoff, getHandoffs, injectCard} from "./handoff.js";
 
 // Creating an alarm again restarts its timer, and the worker starts often; create it once.
@@ -47,11 +47,27 @@ chrome.tabGroups.onUpdated.addListener(async (group) => {
     if (rec.groupId === group.id && !pending.has(rec.tabId)) await endTab(rec.tabId, {ungroup: false, reason: "The user took the tab back."});
   }
 });
+// Unlike openerTabId this also identifies noopener links. Follow only the first main-frame
+// navigation, checking the destination after any redirects. Losing a pending event lends nothing.
+const children = new Map();
+chrome.webNavigation.onCreatedNavigationTarget.addListener((event) => {
+  children.set(event.tabId, lendingParent(event).catch(() => null));
+});
+function finishChild({tabId, frameId, url, error}) {
+  if (frameId !== 0 || !children.has(tabId)) return;
+  const parent = children.get(tabId);
+  children.delete(tabId);
+  parent.then((rec) => lendChild(tabId, error ? null : rec, url)).catch(() => {});
+}
+chrome.webNavigation.onCommitted.addListener(finishChild);
+chrome.webNavigation.onErrorOccurred.addListener(finishChild);
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  children.delete(tabId);
   if ((await getAmpTabs())[tabId]) await endTab(tabId, {ungroup: false, reason: "The tab was closed or taken back by the user."});
 });
 chrome.tabs.onUpdated.addListener(async (tabId, change) => {
   if (change.status === "complete" && (await getHandoffs())[tabId]) await injectCard(tabId);
+  if (change.url && childLeftSite((await getAmpTabs())[tabId], change.url)) return endTab(tabId);
   if (!("groupId" in change) || pending.has(tabId)) return;
   const rec = (await getAmpTabs())[tabId];
   // Dragged out of the Amp group: the tab is the user's at once, even mid-command.

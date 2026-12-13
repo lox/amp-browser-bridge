@@ -13,7 +13,7 @@ Heavily inspired by [OpenCode Browse](https://opencode.ai/product/browse).
 
 ## Why it's safe
 
-- Amp can only see the tabs you lend (or background tabs it opens, if you turn that on). It can't read your other tabs, cookies, or history.
+- Lending a tab includes the same-site tabs and windows it opens. Amp can also open background tabs if you allow it. It can't read your other tabs, cookies, or history.
 - Lent tabs are locked to their current site (its subdomains included) until you choose **Any site** in the popup. Amp asks before each click, keystroke, or navigation, and you can make a tab **Read only**.
 - During a handoff, Amp can't see or touch the tab until you click **Continue**.
 - Traffic between Amp and Chrome is **end-to-end encrypted with forward secrecy**. The stateless reflector (`relay/`) sees only ciphertext and a pseudonymous routing hash — never URLs, snapshots, screenshots, passwords, or your Amp user ID.
@@ -52,6 +52,10 @@ You'll need Chrome 116+ on any desktop OS.
 Open a page, click the extension icon, and click **Lend this tab**. The tab joins the window's green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps its access setting.
 
 The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the tabs Amp opened if you let it. Dragging a tab into the group lends it, and dragging it out stops lending it. You can lend several tabs; lending another keeps the others lent.
+
+When a lent page opens a link in a new tab, window or popup, Amp follows automatically, even if you clicked the link yourself. The new page inherits **Read only**, the site limit or **Any site**. Only **Any site** includes other sites. Amp checks both the requested address and the destination after redirects. Links from embedded frames and windows opened from a tab during handoff stay private. For sign-in, ask Amp to hand the tab back **before** opening the sign-in window.
+
+`browser_status` lists each new page separately, including popups without a tab strip. Tightening a parent's access limits existing children too. Stopping the parent releases all its descendants without closing their windows. Background tabs opened with `browser_open_tab` don't pass on access unless you choose **Keep this tab**.
 
 Amp tabs are shared: any thread can use any of them, and each thread keeps its own element refs, so one thread's snapshot never renumbers another's. Every page tool names its tab by id, from `browser_status` (which lists every Amp tab with its title, URL, access and the thread that used it last), so tell a thread which tab you mean. Two threads working in one tab can still get in each other's way, by navigating it for example, so give parallel threads a tab each.
 
