@@ -71,8 +71,12 @@ export async function tabInfo(rec, now = Date.now()) {
  */
 export async function stillAmp(rec) {
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
-  // A record without a group: this Chromium has no tab groups.
-  if (tab && (rec.groupId == null || (tab.groupId === rec.groupId && looksAmp(await chrome.tabGroups.get(tab.groupId).catch(() => null))))) return tab;
+  if (tab && (rec.groupId == null || (tab.groupId === rec.groupId && looksAmp(await chrome.tabGroups.get(tab.groupId).catch(() => null))))) {
+    // A drag can invalidate the parent before the group-change listener releases its children.
+    if (rec.parentId == null) return tab;
+    const parent = (await getAmpTabs())[rec.parentId];
+    return parent && await stillAmp(parent) ? tab : null;
+  }
   // Not awaited: callers such as beginHandoff hold the state lock that endTab needs.
   if (!pending.has(rec.tabId)) endTab(rec.tabId, {ungroup: false, reason: "The user took the tab back."}).catch(() => {});
   return null;
@@ -293,6 +297,7 @@ async function ungroupTab(rec) {
   if (rec.groupId == null) return;
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
   if (!tab || tab.groupId !== rec.groupId) return;
+  if (!looksAmp(await chrome.tabGroups.get(rec.groupId).catch(() => null))) return;
   const before = rec.previousGroup;
   try {
     // Lends from before 0.5.2 could record an Amp group as the one to go back to.
@@ -463,7 +468,7 @@ export async function clearStaleGroups() {
   const tabs = await getAmpTabs();
   for (const record of stale) {
     if (tabs[record.tabId]) continue;
-    if (looksAmp(await chrome.tabGroups.get(record.groupId).catch(() => null))) await ungroupTab(record);
+    await ungroupTab(record);
     // A lend that started meanwhile records its own group; keep that record.
     await updateAmpGroups((groups) => {
       if (groups[record.tabId]?.groupId === record.groupId) delete groups[record.tabId];
