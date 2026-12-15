@@ -31,11 +31,24 @@ check('a frame address never shows its query or fragment', !/s3cret|frag|frame-i
 check('cross-site frame is read under its iframe', /\[e\d+\] button "Inner button"/.test(block(CROSS)) && /\[e\d+\] clickable "Inner tile"/.test(block(CROSS)), o)
 const refIn = (url: string, pattern: RegExp) => refOf(block(url), pattern)
 
+// Compare the cursor tip in the tab to the click the frame actually received.
+const cursor = () => evaluate(page, `(() => {
+  const marker = document.querySelector('[data-amp-cursor]')
+  if (!marker) return null
+  const {x, y} = marker.getBoundingClientRect()
+  return {x, y, hit: document.elementFromPoint(x, y)?.id, focus: document.activeElement.id}
+})()`)
 for (const [label, url, read] of [['same-site', PAGE, same], ['cross-site', CROSS, cross]] as const) {
   o = (await call(A, 'snapshot')).result.outline
   const d = (await call(A, 'describe', { ref: refIn(url, /button "Inner button"/) })).result
   check(`${label}: approval names the frame's address`, d?.url === url && d.name === 'Inner button', d)
+  await read(`d.addEventListener('click', e => d.point = [e.clientX, e.clientY], {once:true})`)
   const c = await call(A, 'click', { ref: refIn(url, /button "Inner button"/) })
+  const tip = await cursor()
+  const id = url === PAGE ? 'same' : 'cross'
+  const frame = await evaluate(page, `(() => { const f = document.getElementById('${id}'); const r = f.getBoundingClientRect(); return {x:r.x + f.clientLeft, y:r.y + f.clientTop} })()`)
+  const point = await read('d.point')
+  check(`${label}: cursor marks the click without taking focus or input`, tip?.hit === id && tip.focus === id && point && Math.abs(tip.x - frame.x - point[0]) <= 1 && Math.abs(tip.y - frame.y - point[1]) <= 1, { tip, frame, point })
   check(`${label}: click lands in the frame`, c.result && (await read(`d.getElementById('out').textContent`)) === 'Inner clicked', { c, out: await read(`d.getElementById('out').textContent`) })
   const t = await call(A, 'fill', { ref: refIn(url, /textbox "Inner field"/), value: 'hello' })
   check(`${label}: fill types into the frame's field`, t.result && (await read(`d.getElementById('f').value`)) === 'hello', t)
@@ -53,12 +66,14 @@ const w = await call(A, 'wait_for', { text: 'Late news', timeout_ms: 5000 })
 check('wait_for sees text inside a cross-site frame', w.result?.matched, w)
 
 // An overlay on the page around a frame covers the frame's elements too.
+await until(async () => !(await cursor()))
 o = (await call(A, 'snapshot')).result.outline
 await evaluate(page, `document.getElementById('overlay').style.display = 'block'`)
 for (const url of [PAGE, CROSS]) {
   const r = await call(A, 'click', { ref: refIn(url, /button "Inner button"/) })
   check(`an overlay over the ${url.includes('localhost') ? 'cross' : 'same'}-site frame is refused`, /covers/.test(r.error ?? '') && (await evaluate(page, 'document.title')) === 'Frames', r)
 }
+check('refused clicks show no cursor', !(await cursor()))
 await evaluate(page, `document.getElementById('overlay').style.display = 'none'`)
 
 // A cross-site frame scaled by CSS still gets the click where the approved element is; a rotated
@@ -72,9 +87,12 @@ await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
 // A coordinate click maps the other way, from the page into the scaled frame (transform-origin 0 0, no border).
 const scaledFrame = await evaluate(page, `(() => { const r = document.getElementById('cross').getBoundingClientRect(); return {left: r.left, top: r.top}; })()`)
 const scaledButton = await cross(`(() => { const r = d.querySelector('button').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`)
-const scaledPt = { x: Math.round(scaledFrame.left + scaledButton.x * 0.6), y: Math.round(scaledFrame.top + scaledButton.y * 0.6) }
+// Aim off-centre so a leftover cursor from the preceding ref click can't pass.
+const scaledPt = { x: Math.round(scaledFrame.left + scaledButton.x * 0.6) + 12, y: Math.round(scaledFrame.top + scaledButton.y * 0.6) }
 const scaledDesc = (await call(A, 'describe', scaledPt)).result
 const scaledPtClick = await call(A, 'click', { ...scaledPt, token: scaledDesc?.token })
+const tip = await cursor()
+check('the new cursor marks the requested point, not the button centre', tip?.x === scaledPt.x && tip.y === scaledPt.y && tip.hit === 'cross', tip)
 check('a coordinate click lands in a scaled cross-site frame', scaledDesc?.name === 'Inner button' && scaledPtClick.result?.clicked_at && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', { scaledDesc, scaledPtClick })
 await cross(`d.getElementById('out').textContent = 'Inner nothing'`)
 await evaluate(page, `document.getElementById('cross').style.transform = 'rotate(20deg)'`)
@@ -140,4 +158,30 @@ await until(async () => (await api('/status', null)).extension_connected)
 o = (await call(A, 'snapshot')).result.outline
 const again = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
 check('after a worker restart the cross-site frame is read and clicked', again.result && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', { again, o: block(CROSS) })
+
+// A modal sits above even the highest z-index. Trusted Types also rules out injecting HTML strings.
+await until(async () => !(await cursor()))
+await evaluate(page, `(() => {
+  const policy = document.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = "require-trusted-types-for 'script'; style-src 'none'"
+  const style = document.createElement('style')
+  style.textContent = '::backdrop { background: black }'
+  document.head.append(style, policy)
+  const dialog = document.createElement('dialog')
+  const button = document.createElement('button')
+  button.id = 'confirm'
+  button.textContent = 'Confirm delivery'
+  dialog.append(document.createElement('input'), button)
+  document.body.append(dialog)
+  dialog.showModal()
+})()`)
+o = (await call(A, 'snapshot')).result.outline
+await call(A, 'click', { ref: refOf(o, /button "Confirm delivery"/) })
+const modalTip = await cursor()
+check('on a Trusted Types page the cursor joins the top layer above the modal without taking input',
+  modalTip?.focus === 'confirm' && modalTip.hit === 'confirm' && await evaluate(page, `!!document.querySelector('[data-amp-cursor]:popover-open')`), modalTip)
+check('only the dialog paints a backdrop when the page blocks inline styles', await evaluate(page, `
+  getComputedStyle(document.querySelector('dialog'), '::backdrop').backgroundColor === 'rgb(0, 0, 0)' &&
+  getComputedStyle(document.querySelector('[data-amp-cursor]'), '::backdrop').display === 'none'`))
 done()
