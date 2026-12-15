@@ -104,6 +104,11 @@ export function hitMatches(h, rejectNested, controls) {
 }
 
 export function focusField(select) {
+  // Chrome detaches the debugger if 1Password opens its inline frame. Removing the hint
+  // while the field still has focus can open it too, so wait for the field's own blur.
+  const hint = "data-1p-ignore";
+  const added = select && (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) && !this.hasAttribute(hint);
+  if (added) this.setAttribute(hint, "");
   this.focus();
   if (select && typeof this.select === "function") this.select();
   else if (select && this.isContentEditable) {
@@ -111,6 +116,13 @@ export function focusField(select) {
     range.selectNodeContents(this);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
+  }
+  if (added) {
+    const restore = () => {
+      if (this.getAttribute(hint) === "") this.removeAttribute(hint);
+    };
+    if (this.getRootNode().activeElement === this) this.addEventListener("blur", restore, {once: true});
+    else restore(); // Focus was refused or redirected.
   }
 }
 
