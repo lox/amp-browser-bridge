@@ -12,14 +12,13 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t =
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.
 await showTab(`${PAGE}/`)
+// An extension's frame runs out of process, so Chrome lists it as a target of its own.
+const frame = async () => (await targets()).some((t) => t.type === 'iframe' && t.url.startsWith('chrome-extension://'))
 {
   // Chrome won't attach to a page holding another extension's frame; the popup says what to do.
   const pg = cdp((await pageTarget()).webSocketDebuggerUrl)
   // Chromium can open the first page before the other extension's content script is ready.
   await pg('Page.reload')
-  // Loaded as Chrome sees it, not only in the DOM. An extension's frame runs out of process, so Chrome
-  // lists it as a target of its own rather than in the page's frame tree.
-  const frame = async () => (await targets()).some((t) => t.type === 'iframe' && t.url.startsWith('chrome-extension://'))
   await until(async () => { await pg('Runtime.evaluate', { expression: `document.getElementById("other-extension-frame") || postMessage('other-extension-frame', '*')` }); return frame() })
   const refused = await message({ action: 'lend', tabId })
   check("lending a page with another extension's frame explains why", refused.ok === false && /Another extension, such as a password manager/.test(refused.error), refused.error)
@@ -314,7 +313,32 @@ check('badge back to ON', await badgeIs('ON'))
   check('type refused when an overlay covers the field of a scrolled page', /covers/.test(covered.error ?? '') && (await value('name-field')) === 'Zoomed', covered)
 }
 
+// A password manager can open its extension frame on focus or while input arrives. Either ends
+// the lend. On the next manual focus it should be free to offer suggestions again.
+{
+  await call(A, 'navigate', { url: `${PAGE}/` })
+  await evaluate(page, `
+    document.body.innerHTML = '<input id="username" autocomplete="username" aria-label="Username"><textarea id="notes" aria-label="Notes" data-1p-ignore></textarea>';
+    const offer = () => {
+      if (!username.hasAttribute('data-1p-ignore')) postMessage('other-extension-frame', '*');
+    };
+    username.addEventListener('focus', offer);
+    username.addEventListener('input', offer);
+  `)
+  const fields = (await call(A, 'snapshot')).result
+  const ref = refOf(fields, /textbox "Username"/)
+  const filled = await call(A, 'fill', { ref, value: 'first' })
+  check('fill keeps focus and the lend without opening the autofill frame', filled.result?.filled && await lent() && await evaluate(page, `document.activeElement === username && username.value === 'first'`), filled)
+  const notes = await call(A, 'fill', { ref: refOf(fields, /textbox "Notes"/), value: 'note' })
+  check('moving to another field restores autofill', notes.result?.filled && await evaluate(page, `!username.hasAttribute('data-1p-ignore')`), notes)
+  const replaced = await call(A, 'type', { ref, text: 'second' })
+  check('type keeps autofill suppressed through input', replaced.result?.typed && await evaluate(page, `username.value === 'second' && username.hasAttribute('data-1p-ignore')`), replaced)
+  check('the page keeps its own autofill opt-out', await evaluate(page, `notes.hasAttribute('data-1p-ignore')`))
+}
+
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
+await evaluate(page, 'username.blur(); username.focus()')
+check('autofill can open again on the next focus', await until(frame))
 done()
