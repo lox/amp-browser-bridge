@@ -2,7 +2,7 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, focusField, isSecret, keptText} from "./page.js";
+import {acceptsText, editorBoxOf, editorText, focusField, isSecret, keptText, showClick} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
@@ -51,17 +51,25 @@ export async function click(target, lend, ref, rawX, rawY, token, effects) {
     ({x, y} = await uncovered(at, backendNodeId, ref, true));
     cross = !!at.cross;
   }
+  // Keep the original document's context: a click can navigate away before mouseReleased returns.
+  const contextId = cross ? await world(target) : await world(target).catch(() => null);
   // Chrome sends input to a frame in another process by where it was last drawn: after a scroll,
   // wait for the page to draw again, or the input lands on the page around the frame. A tab in
   // the background never draws, so not forever.
   if (cross) {
-    await cdp(target, "Runtime.evaluate", {contextId: await world(target), awaitPromise: true,
+    await cdp(target, "Runtime.evaluate", {contextId, awaitPromise: true,
       expression: "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 100); })"});
   }
   await effects.admit();
   effects.sent = true;
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
     await cdp(target, "Input.dispatchMouseEvent", {type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1});
+  }
+  // Feedback uses the same tab viewport point as input. Losing the page can't undo the click.
+  if (contextId != null) {
+    cdp(target, "Runtime.callFunctionOn", {
+      executionContextId: contextId, functionDeclaration: showClick.toString(), arguments: [{value: x}, {value: y}],
+    }).catch(() => {});
   }
   return hasXY ? {clicked_at: {x: Math.round(x), y: Math.round(y)}} : {clicked: ref};
 }

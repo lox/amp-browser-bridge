@@ -237,6 +237,32 @@ export function hitInEditor(h) {
   return false;
 }
 
+/** A zero-sized anchor at the mouse hotspot. Keep only the latest click in this isolated world. */
+export function showClick(x, y) {
+  const key = Symbol.for("amp-browser-bridge.cursor");
+  globalThis[key]?.remove();
+  const host = document.createElement("div");
+  host.inert = true;
+  host.setAttribute("data-amp-cursor", "");
+  host.style.cssText = `all:initial!important;position:fixed!important;left:${x}px!important;top:${y}px!important;width:0!important;height:0!important;pointer-events:none!important;z-index:2147483647!important`;
+  const root = host.attachShadow({mode: "closed"});
+  root.innerHTML = `<div style="filter:drop-shadow(0 1px 2px #0005)">
+    <div style="position:absolute;left:-18px;top:-18px;width:32px;height:32px;border:2px solid #10b981;border-radius:50%;box-shadow:0 0 0 1px white"></div>
+    <svg style="position:absolute;overflow:visible" width="24" height="26">
+      <path d="M0 0 L5 21 L10 14 L16 23 L20 20 L14 12 L22 11 Z" fill="#047857" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+    </svg>
+    <span style="position:absolute;left:19px;top:18px;font:600 11px/18px system-ui;color:white;background:#047857;padding:0 6px;border-radius:9px">Amp</span>
+  </div>`;
+  const cursor = root.firstElementChild;
+  cursor.firstElementChild.animate([{transform: "scale(.25)"}, {transform: "scale(1.3)", opacity: 0}], {duration: 450, easing: "ease-out", fill: "forwards"});
+  cursor.animate([{opacity: 1, offset: 0.6}, {opacity: 0}], 900).onfinish = () => {
+    host.remove();
+    if (globalThis[key] === host) delete globalThis[key];
+  };
+  document.documentElement.append(host);
+  globalThis[key] = host;
+}
+
 // ---- Handoff ----
 // The card lives in the extension's isolated world inside a closed shadow root, and only a trusted
 // click counts, so the page can neither read the card nor fake the user's answer.

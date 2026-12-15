@@ -51,6 +51,8 @@ You'll need Chrome 116+ on any desktop OS.
 
 Open a page, click the extension icon, and click **Lend this tab**. The tab joins the window's green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps its access setting.
 
+When Amp clicks, a green **Amp** cursor briefly marks the spot in the tab. Your own pointer stays where it is.
+
 The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the tabs Amp opened if you let it. Dragging a tab into the group lends it, and dragging it out stops lending it. You can lend several tabs; lending another keeps the others lent.
 
 When a lent page opens a link in a new tab, window or popup, Amp follows automatically, even if you clicked the link yourself. The new page inherits **Read only**, the site limit or **Any site**. Only **Any site** includes other sites. Amp checks both the requested address and the destination after redirects. Links from embedded frames and windows opened from a tab during handoff stay private. For sign-in, ask Amp to hand the tab back **before** opening the sign-in window.
