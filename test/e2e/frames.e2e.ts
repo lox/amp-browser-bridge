@@ -158,4 +158,25 @@ await until(async () => (await api('/status', null)).extension_connected)
 o = (await call(A, 'snapshot')).result.outline
 const again = await call(A, 'click', { ref: refIn(CROSS, /button "Inner button"/) })
 check('after a worker restart the cross-site frame is read and clicked', again.result && (await cross(`d.getElementById('out').textContent`)) === 'Inner clicked', { again, o: block(CROSS) })
+
+// A modal sits above even the highest z-index. Trusted Types also rules out injecting HTML strings.
+await until(async () => !(await cursor()))
+await evaluate(page, `(() => {
+  const policy = document.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = "require-trusted-types-for 'script'"
+  document.head.append(policy)
+  const dialog = document.createElement('dialog')
+  const button = document.createElement('button')
+  button.id = 'confirm'
+  button.textContent = 'Confirm delivery'
+  dialog.append(document.createElement('input'), button)
+  document.body.append(dialog)
+  dialog.showModal()
+})()`)
+o = (await call(A, 'snapshot')).result.outline
+await call(A, 'click', { ref: refOf(o, /button "Confirm delivery"/) })
+const modalTip = await cursor()
+check('on a Trusted Types page the cursor joins the top layer above the modal without taking input',
+  modalTip?.focus === 'confirm' && modalTip.hit === 'confirm' && await evaluate(page, `!!document.querySelector('[data-amp-cursor]:popover-open')`), modalTip)
 done()
