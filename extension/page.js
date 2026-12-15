@@ -248,9 +248,11 @@ export function showClick(x, y) {
   host.setAttribute("data-amp-cursor", "");
   host.style.cssText = `all:initial!important;position:fixed!important;left:${x}px!important;top:${y}px!important;width:0!important;height:0!important;pointer-events:none!important`;
   const root = host.attachShadow({mode: "closed"});
+  // A page can style every backdrop and disallow inline <style> elements.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(":host::backdrop{display:none!important}");
+  root.adoptedStyleSheets = [sheet];
   // Build nodes directly: pages enforcing Trusted Types reject innerHTML even in this world.
-  const style = document.createElement("style");
-  style.textContent = ":host::backdrop{display:none!important}";
   const cursor = document.createElement("div");
   cursor.style.filter = "drop-shadow(0 1px 2px #0005)";
   const ring = document.createElement("div");
@@ -259,13 +261,13 @@ export function showClick(x, y) {
   arrow.style.cssText = "position:absolute;overflow:visible;width:24px;height:26px";
   const path = document.createElementNS(arrow.namespaceURI, "path");
   path.setAttribute("d", "M0 0 L5 21 L10 14 L16 23 L20 20 L14 12 L22 11 Z");
-  path.setAttribute("style", "fill:#047857;stroke:white;stroke-width:2;stroke-linejoin:round");
+  path.style.cssText = "fill:#047857;stroke:white;stroke-width:2;stroke-linejoin:round";
   arrow.append(path);
   const label = document.createElement("span");
   label.style.cssText = "position:absolute;left:19px;top:18px;font:600 11px/18px system-ui;color:white;background:#047857;padding:0 6px;border-radius:9px";
   label.textContent = "Amp";
   cursor.append(ring, arrow, label);
-  root.append(style, cursor);
+  root.append(cursor);
   ring.animate([{transform: "scale(.25)"}, {transform: "scale(1.3)", opacity: 0}], {duration: 450, easing: "ease-out", fill: "forwards"});
   cursor.animate([{opacity: 1, offset: 0.6}, {opacity: 0}], 900).onfinish = () => {
     host.remove();

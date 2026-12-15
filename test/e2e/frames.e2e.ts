@@ -164,8 +164,10 @@ await until(async () => !(await cursor()))
 await evaluate(page, `(() => {
   const policy = document.createElement('meta')
   policy.httpEquiv = 'Content-Security-Policy'
-  policy.content = "require-trusted-types-for 'script'"
-  document.head.append(policy)
+  policy.content = "require-trusted-types-for 'script'; style-src 'none'"
+  const style = document.createElement('style')
+  style.textContent = '::backdrop { background: black }'
+  document.head.append(style, policy)
   const dialog = document.createElement('dialog')
   const button = document.createElement('button')
   button.id = 'confirm'
@@ -179,4 +181,7 @@ await call(A, 'click', { ref: refOf(o, /button "Confirm delivery"/) })
 const modalTip = await cursor()
 check('on a Trusted Types page the cursor joins the top layer above the modal without taking input',
   modalTip?.focus === 'confirm' && modalTip.hit === 'confirm' && await evaluate(page, `!!document.querySelector('[data-amp-cursor]:popover-open')`), modalTip)
+check('only the dialog paints a backdrop when the page blocks inline styles', await evaluate(page, `
+  getComputedStyle(document.querySelector('dialog'), '::backdrop').backgroundColor === 'rgb(0, 0, 0)' &&
+  getComputedStyle(document.querySelector('[data-amp-cursor]'), '::backdrop').display === 'none'`))
 done()
