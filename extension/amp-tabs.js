@@ -315,13 +315,19 @@ async function ungroupTab(rec) {
  * Ends an Amp tab without closing it: its handoff, refs, badge and debugger go. With ungroup it
  * leaves the Amp group for the group it was in before; without, it stays where the user put it.
  */
-export async function endTab(tabId, {ungroup = true, reason = "The tab is no longer an Amp tab."} = {}) {
+export async function endTab(tabId, {ungroup = true, reason = "The tab is no longer an Amp tab.", detachReason} = {}) {
   // Revoke the whole tree in one write, before detaching any debugger or moving any tab.
   const ended = await updateAmpTabs((tabs) => {
     const records = tabTree(tabs, tabId);
     for (const rec of records) delete tabs[rec.tabId];
     return records;
   });
+  // Record only the initiating lend, never the page or its descendants. Diagnostics must not block cleanup.
+  if (ended.length && !ended[0].opened) {
+    const last = {tab: tabId, ended: new Date().toISOString(), reason};
+    if (detachReason) last.detach_reason = detachReason;
+    session.set("lastEndedLend", last).catch(() => {});
+  }
   const handoffs = await getHandoffs();
   for (const rec of ended) {
     const tabId = rec.tabId;
