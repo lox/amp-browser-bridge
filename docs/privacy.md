@@ -1,6 +1,6 @@
 # Privacy policy: Amp Browser Bridge
 
-_Last updated 13 December 2026._
+_Last updated 18 December 2026._
 
 Amp Browser Bridge is a Chrome extension that lets [Amp](https://ampcode.com) threads you run use
 the browser tabs you choose to lend, and tabs they open for you. This policy covers the extension
@@ -59,6 +59,10 @@ On your computer, in Chrome's extension storage:
 - Machines asking to pair, and those you denied, in session storage until Chrome quits.
 - Which tabs Amp works in and what they allow, plus any step waiting for you. This lives in session
   storage, which Chrome clears when it quits.
+- The latest lend that ended, in session storage: the tab number, time and reason, including
+  Chrome's debugger detach reason when available. This record contains no page address, title or
+  content. Paired machines can see it for ten minutes when they ask for the extension's status,
+  which also includes the running extension version.
 
 ## Your choices
 

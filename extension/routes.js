@@ -32,9 +32,12 @@ async function bridgeStatus(thread = "", who = null) {
   const lent = tabs.filter((t) => !t.opened_by_amp);
   // Older plugins reuse an approval only in the calling thread's own tabs, so list only those.
   const own = tabs.filter((t) => t.opened_by_amp && t.openedBy === thread);
+  const last = await session.get("lastEndedLend");
   return {
     handoff: await handoffStatus(thread, who?.id),
     extension_connected: true,
+    extension_version: chrome.runtime.getManifest().version,
+    last_ended_lend: last && Date.now() - Date.parse(last.ended) < 10 * 60_000 ? last : null,
     paired: true,
     machine: who ? {name: who.name, kind: who.kind, access: who.access} : null,
     // Every Amp tab, newest first; any thread may use any of them.

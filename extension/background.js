@@ -37,7 +37,7 @@ chrome.debugger.onDetach.addListener(async ({tabId}, reason) => {
   const rec = (await getAmpTabs())[tabId];
   // A lent tab is attached once, so any detach ends it. A tab Amp opened attaches again on its next
   // command, unless the user clicked Cancel on Chrome's "started debugging" bar.
-  if (rec && (!rec.opened || reason === "canceled_by_user")) await endTab(tabId, {reason: "Chrome stopped Amp's access to the tab."});
+  if (rec && (!rec.opened || reason === "canceled_by_user")) await endTab(tabId, {reason: "Chrome stopped Amp's access to the tab.", detachReason: reason});
 });
 // A renamed or recoloured Amp group is the user's, and so are its tabs.
 chrome.tabGroups.onUpdated.addListener(async (group) => {

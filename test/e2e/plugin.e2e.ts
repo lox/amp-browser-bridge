@@ -209,5 +209,15 @@ answer = ACT
 const afterRotate = await run('browser_click', { ref: ref(/button "Press me"/, rotatedSnap) })
 check('changing BROWSER_BRIDGE_KEY asks for human approval again, to read and to act', !!afterRotate.ok && dialogs.length === beforeRotate + 2, dialogs.length - beforeRotate)
 
+const stoppedAt = Date.now()
 await message({ action: 'stop', tabId })
+const stopped = JSON.parse((await run('browser_status')).ok)
+check('browser_status identifies the running extension even with no tabs', stopped.extension_version === await evaluate(sw, 'chrome.runtime.getManifest().version') && !stopped.tabs.length)
+const last = stopped.last_ended_lend
+check('Stop reports only the tab, time and reason', last?.tab === tabId && Date.parse(last.ended) >= stoppedAt && Date.parse(last.ended) <= Date.now() && last.reason === 'The user stopped lending the tab.' && Object.keys(last).length === 3, last)
+// Advance both clocks together so Chrome still accepts the plugin's timestamped request.
+const expiry = Date.parse(last.ended) + 600_000
+Date.now = () => expiry
+await evaluate(sw, `Date.now = () => ${expiry}`)
+check('status stops showing the event at ten minutes', JSON.parse((await run('browser_status')).ok).last_ended_lend === null)
 done()

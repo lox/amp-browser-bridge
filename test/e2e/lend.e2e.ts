@@ -339,6 +339,12 @@ check('badge back to ON', await badgeIs('ON'))
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
+await message({ action: 'lend', tabId })
+if (!await lent()) throw new Error('Could not re-lend before autofill')
 await evaluate(page, 'username.blur(); username.focus()')
 check('autofill can open again on the next focus', await until(frame))
+check('a debugger detach replaces the earlier Stop with Chrome’s reason', await until(async () => {
+  const { tabs, last_ended_lend: last } = await api('/status', null)
+  return !tabs.length && last?.tab === tabId && last.detach_reason === 'target_closed' && Object.keys(last).length === 4
+}))
 done()
