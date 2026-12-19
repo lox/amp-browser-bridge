@@ -2,12 +2,14 @@
 // screenshot.
 import {sleep} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable} from "./scope.js";
-import {acceptsText, editorBoxOf, editorText, focusField, isSecret, keptText, showClick} from "./page.js";
+import {acceptsText, chooseOption, editorBoxOf, editorText, focusField, isSecret, keptText, showClick} from "./page.js";
 import {cdp, frameTargets, isolated, isolatedNodes, thaw, world} from "./cdp.js";
 import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identity.js";
 import {walkTree} from "./snapshot.js";
 import {pointState, uncovered} from "./hittest.js";
 import {CHALLENGE_WAIT_MS, withChallenge} from "./bot-check.js";
+import {standardRead} from "./standard.js";
+import {requireStandardTab} from "./amp-tabs.js";
 
 const WAIT_LIMIT_MS = 20_000;
 // A navigation waits this long for the page to load, then this long for a bot check that clears by
@@ -253,20 +255,7 @@ export async function select(target, lend, ref, value, effects) {
   // option stays selected, in a multi-select too.
   await effects.admit();
   effects.sent = true;
-  const found = await isolated(at, backendNodeId, function (wanted) {
-    if (!(this instanceof HTMLSelectElement)) return {error: "is not a <select>. For a custom dropdown, click it, then click the option"};
-    if (this.matches(":disabled")) return {error: "is disabled"};
-    const norm = (s) => s.replace(/\s+/g, " ").trim();
-    const options = [...this.options];
-    const option = options.find((o) => o.value === wanted) || options.find((o) => norm(o.label) === norm(wanted)) ||
-      options.find((o) => norm(o.label).toLowerCase() === norm(wanted).toLowerCase());
-    if (!option) return {error: `has no option ${JSON.stringify(wanted)}. Its options: ${options.slice(0, 50).map((o) => JSON.stringify(norm(o.label))).join(", ")}`};
-    if (option.disabled || option.parentElement?.disabled) return {error: `has option ${JSON.stringify(norm(option.label))} disabled`};
-    this.selectedIndex = option.index;
-    this.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
-    this.dispatchEvent(new Event("change", {bubbles: true}));
-    return {value: option.value, label: norm(option.label)};
-  }, {value});
+  const found = await isolated(at, backendNodeId, chooseOption, {value});
   if (found.error) {
     // Refused before anything changed.
     effects.sent = false;
@@ -287,7 +276,7 @@ export async function waitFor(target, lend, args) {
   const limit = Math.min(Math.max(Number(args.timeout_ms ?? 10_000) || 0, 0), WAIT_LIMIT_MS);
   const started = Date.now();
   const wanted = [text && `text ${JSON.stringify(args.text)}`, url && `a URL containing ${JSON.stringify(url)}`, role && `${role}${name ? ` ${JSON.stringify(args.name)}` : ""}`].filter(Boolean).join(" and ");
-  for (;;) {
+  async function readAdvanced() {
     // Chrome may freeze the tab again while it waits, and a frozen page never changes.
     await thaw(target.tabId);
     // Refuses once the tab leaves the lent site, like every other read.
@@ -311,6 +300,10 @@ export async function waitFor(target, lend, args) {
     }
     // Every condition must hold on one document: if the page moved during the read, read again.
     if (met && (await documentID(target, lend) !== doc || ((await chrome.tabs.get(target.tabId)).url || "") !== current)) met = false;
+    return {url: current, met};
+  }
+  for (;;) {
+    const {url: current, met} = lend.mode === "standard" ? await standardRead(target, lend, {text, role, name, url}) : await readAdvanced();
     const waited = Date.now() - started;
     if (met) return {matched: wanted, waited_ms: waited, url: current};
     if (waited >= limit) throw new Error(`Timed out after ${Math.round(limit / 1000)}s waiting for ${wanted}. The tab is at ${current}.`);
@@ -321,9 +314,10 @@ export async function waitFor(target, lend, args) {
 export async function navigate(target, lend, raw, effects) {
   const url = new URL(raw);
   requireLoadable(url, lend);
-  await effects.admit();
+  if (lend.mode === "standard") await requireStandardTab(lend);
+  else await effects.admit();
   effects.sent = true;
-  const result = await cdp(target, "Page.navigate", {url: url.toString()});
+  const result = lend.mode === "standard" ? await chrome.tabs.update(target.tabId, {url: url.href}) : await cdp(target, "Page.navigate", {url: url.toString()});
   // A download ends the navigation with net::ERR_ABORTED, but it went ahead; the tab stays where it was.
   if (result.isDownload) {
     const tab = await chrome.tabs.get(target.tabId);
@@ -345,7 +339,6 @@ export async function waitForLoad(tabId) {
 }
 
 export async function scroll(target, dy, effects) {
-  if (!Number.isFinite(dy) || Math.abs(dy) > 10_000) throw new Error("delta_y must be between -10000 and 10000.");
   await effects.admit();
   effects.sent = true;
   // Instant, or on a page with scroll-behavior: smooth the scroll has barely started when this returns.

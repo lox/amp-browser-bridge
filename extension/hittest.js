@@ -6,7 +6,7 @@ import {checkableLabels, hitInEditor, hitMatches, inspectPointHit, negativeTabin
 import {FRAME_DEPTH, cdp, documentKey, frameBox, frameDocument, frameTargets, intoFrame, isolated, isolatedNodes, outOfFrame} from "./cdp.js";
 
 /** Elements that act on a click themselves, so a click on one inside or around another goes to it. */
-const CONTROLS = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
+export const CONTROLS = "a[href], button, input, select, textarea, summary, [contenteditable=''], [contenteditable='true'], [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']";
 
 /** Whether a negative-tabindex container exempted by a label hit has its own click listener. */
 async function labelFocusHasListeners(target, backendNodeId) {

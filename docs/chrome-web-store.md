@@ -147,6 +147,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **scripting**
 
   ```text copy Copy scripting
+  In Standard mode, isolated scripts read visible text and controls in the main document and, with permission, click controls, edit fields, select options and scroll without attaching the debugger.
   Shows and removes the handoff card ("Amp needs you: … Continue") on the tab Amp is working in, in an isolated world and a closed shadow root, and accepts only a trusted click, so the page can neither read the card nor press Continue itself. After a navigation or snapshot it also reads the page's title, the start of its text and the addresses of its frames and scripts, in an isolated world, to tell the thread when the page is a bot check or block page it should hand to the user instead of retrying.
   ```
 
@@ -165,7 +166,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **Host permissions** (`http://*/*`, `https://*/*`)
 
   ```text copy Copy Host Permissions
-  The user can lend a tab on any site, and scripting needs host access to show the handoff card on that site. The extension acts only on tabs the user lent or an Amp thread opened, never on other tabs.
+  The user can lend a tab on any site. Scripting needs host access for Standard mode's page controls and to show the handoff card on that site. The extension acts only on tabs the user lent or an Amp thread opened, never on other tabs.
   ```
 
 **Remote code:** No. All code ships in the package; the extension exchanges only end-to-end

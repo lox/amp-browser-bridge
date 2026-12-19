@@ -1,6 +1,8 @@
 // Functions that run inside the page, through isolated() or Runtime.callFunctionOn, which send
 // their source with fn.toString(). They must not use anything from module scope: each one has to
 // work on its own, with only its arguments, `this` and the page's globals.
+import "./controls.js";
+export const {isSecret, hitMatches, chooseOption} = globalThis.BridgeControls;
 
 export function scanGeneratedClasses() {
   const out = [];
@@ -69,38 +71,6 @@ export function syntheticStillVisible() {
   if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) <= 0 || style.pointerEvents === "none") return false;
   const r = this.getBoundingClientRect();
   return r.width > 0 && r.height > 0;
-}
-
-/** Whether a node is a password or one-time-code field, whose value the fill tool hides. */
-export function isSecret() {
-  const tokens = (this.getAttribute?.("autocomplete") || "").toLowerCase().split(/\s+/);
-  return (this instanceof HTMLInputElement && this.type === "password") || ["one-time-code", "current-password", "new-password"].some((t) => tokens.includes(t));
-}
-
-/**
- * Whether a click at the hit node `h` reaches this element: true when `h` is the element or inside
- * it, "label" when `h` is in a label for it whose click passes through nothing else that acts, and
- * false otherwise. For clicks and fallback points, reject a nested control or focusable element
- * that would take the click instead, even at the centre of the target. `controls` is
- * the CONTROLS selector from hittest.js.
- */
-export function hitMatches(h, rejectNested, controls) {
-  for (let n = h; n; n = n.parentNode || n.host) {
-    if (n !== this) continue;
-    if (rejectNested) for (let m = h; m !== this; m = m.parentNode || m.host) if (m.matches?.(controls + ", [tabindex]")) return false;
-    return true;
-  }
-  const label = h.closest?.("label");
-  if (label?.control !== this) return false;
-  const ancestors = new Set();
-  for (let n = this; n; n = n.parentNode || n.host) ancestors.add(n);
-  // Label activation bubbles through shared ancestors too: a shared control or tab stop takes the
-  // click, and only a shared structural focus container (tabindex=-1) is exempt.
-  for (let n = h; n; n = n.parentNode || n.host) {
-    if (n.matches?.(controls)) return false;
-    if (n.hasAttribute?.("tabindex") && (!ancestors.has(n) || n.tabIndex >= 0)) return false;
-  }
-  return "label";
 }
 
 export function focusField(select) {

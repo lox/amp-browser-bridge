@@ -92,6 +92,7 @@ function render(s) {
   // This tab. Stop lending and Close tab are local, so they show while disconnected too.
   $("controls").classList.toggle("hidden", !s.connected && !here);
   $("controls").classList.toggle("unlent", !here);
+  $("mode").classList.toggle("hidden", !!here);
   $("hereTitle").textContent = here?.title || activeTab.title || "This tab";
   $("hereTitle").title = here?.url || activeTab.url || "";
   // Lending again keeps a tab Amp opened, or moves a lent tab's site to the page it is on now.
@@ -108,6 +109,7 @@ function render(s) {
     $("siteAccess").title = `Only ${here.site}`;
     for (const b of $("access").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.access === here.access));
     $("lastUsed").replaceChildren(
+      ...(here.opened ? [] : [here.mode === "standard" ? "Standard · " : "Advanced · "]),
       ...(here.opened ? ["Opened by Amp · closes after 10 idle min"] : here.lastUsedBy ? ["Used by ", threadLink(here.lastUsedBy)] : ["Not used yet"]),
     );
   } else $("lastUsed").textContent = `${hostOf(activeTab.url) || "This tab"} · not lent`;
@@ -152,7 +154,12 @@ async function openSetup() {
 }
 
 $("openSetup").onclick = $("manage").onclick = () => openSetup();
-$("lend").onclick = () => ask({action: "lend", tabId: activeTab.id, keep: $("lend").textContent === "Keep this tab"});
+const advancedHint = $("modeHint").textContent;
+for (const choice of $("mode").querySelectorAll("button")) choice.onclick = () => {
+  for (const b of $("mode").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === choice));
+  $("modeHint").textContent = choice.id === "advanced" ? advancedHint : "Basic controls without the debugger. No screenshots or key presses. Limited to this origin by default.";
+};
+$("lend").onclick = () => ask({action: "lend", tabId: activeTab.id, mode: $("mode").querySelector('[aria-pressed="true"]').id, keep: $("lend").textContent === "Keep this tab"});
 $("stop").onclick = () => ask({action: "stop", tabId: activeTab.id});
 $("continue").onclick = () => ask({action: "continue", tabId: activeTab.id});
 for (const b of $("access").querySelectorAll("button")) b.onclick = () => ask({action: "access", tabId: activeTab.id, access: b.dataset.access});

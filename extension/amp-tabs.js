@@ -15,7 +15,7 @@ export const running = new Map();
 
 /**
  * Amp tabs: the tabs the user lent and the tabs Amp opened, all in the window's green Amp group.
- * {[tabId]: {tabId, parentId?, opened, access, site, domain, lentAt, lastUsed, touched, groupId, previousGroup,
+ * {[tabId]: {tabId, parentId?, opened, mode, access, site, domain, lentAt, lastUsed, touched, groupId, previousGroup,
  * closing}}. Any thread may use any Amp tab. access is "read", "site" (see onLentSite) or "any";
  * lastUsed {thread, at} names the thread that used it last; a tab Amp opened closes after
  * AGENT_TAB_IDLE_MS untouched.
@@ -59,6 +59,7 @@ export async function tabInfo(rec, now = Date.now()) {
   const tab = await chrome.tabs.get(rec.tabId).catch(() => null);
   if (!tab || childLeftSite(rec, tab.url)) return null;
   return {
+    mode: rec.mode,
     tab: rec.tabId, title: tab.title || "", url: tab.url || "", access: rec.access, site: rec.site, domain: rec.domain || "", opened_by_amp: !!rec.opened,
     last_used_by: rec.lastUsed?.thread ?? null, ...(rec.lastUsed ? {idle_seconds: Math.round((now - rec.lastUsed.at) / 1000)} : {}),
   };
@@ -80,6 +81,15 @@ export async function stillAmp(rec) {
   // Not awaited: callers such as beginHandoff hold the state lock that endTab needs.
   if (!pending.has(rec.tabId)) endTab(rec.tabId, {ungroup: false, reason: "The user took the tab back."}).catch(() => {});
   return null;
+}
+
+// Unlike a debugger session, scripting access survives Stop. Check again before each injection.
+export async function requireStandardTab(lend) {
+  const current = (await getAmpTabs())[lend.tabId];
+  const tab = current && await stillAmp(current);
+  if (!tab || current.lentAt !== lend.lentAt || current.access !== lend.access || current.mode !== "standard") throw new Error("The lend changed. Check browser_status.");
+  if (tab.frozen) throw new Error("Chrome froze the tab. Ask the user to show it first.");
+  await lend.admit();
 }
 
 export async function badge() {
@@ -180,7 +190,7 @@ export async function lendChild(tabId, parent, url) {
  * Lends a tab: moves it into its window's Amp group, or with adopt, takes a tab the user dragged
  * into that group as it is, if it is still there.
  */
-export async function lend(tabId, {adopt = null, keep = false, parent = null} = {}) {
+export async function lend(tabId, {adopt = null, keep = false, parent = null, mode = "advanced"} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (parent) requireLoadable(new URL(tab.url), parent);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
@@ -190,16 +200,22 @@ export async function lend(tabId, {adopt = null, keep = false, parent = null} = 
   // before pending, so a drag into the group meanwhile still lends it.
   const previous = (await getAmpTabs())[tabId];
   if (keep && !previous?.opened) return;
+  if (pending.has(tabId)) throw new Error("The tab is already being lent.");
+  // A new mode requires Stop lending first. Links inherit their parent's mode, including on Any site.
+  mode = previous?.mode ?? parent?.mode ?? mode;
+  const standard = mode === "standard";
+  if (standard) requireLoadable(new URL(tab.url));
   pending.add(tabId);
   let {groupId = null, previousGroup = null} = previous ?? {};
   try {
-    await attach(tabId);
-    const {site, domain} = parent && !parent.anyOrigin ? parent : await siteOf(tabId);
+    if (!standard) await attach(tabId);
+    // Only the debugger supplies Chrome's registrable domain. Never guess it from the hostname.
+    const {site, domain} = parent && !parent.anyOrigin ? parent : standard ? {site: new URL(tab.url).origin, domain: ""} : await siteOf(tabId);
     if (adopt != null) {
       groupId = adopt;
       // The user may have dragged it out again while the debugger attached.
       if ((await chrome.tabs.get(tabId).catch(() => null))?.groupId !== adopt) {
-        await chrome.debugger.detach({tabId}).catch(() => {});
+        if (!standard) await chrome.debugger.detach({tabId}).catch(() => {});
         throw new Error("The tab left the Amp group.");
       }
     } else if (!previous) {
@@ -228,7 +244,7 @@ export async function lend(tabId, {adopt = null, keep = false, parent = null} = 
       // Lend on this site moves a lent tab's site.
       if (keep && !cur?.opened) return false;
       tabs[tabId] = {
-        tabId, opened: false,
+        tabId, opened: false, mode,
         // Keeping a tab Amp opened never widens it: a limited one keeps its access and its site.
         access: parent?.access ?? (!cur ? "site" : !cur.opened || cur.access === "read" ? cur.access : "site"),
         ...(parent && {parentId: parent.tabId}),
@@ -243,7 +259,7 @@ export async function lend(tabId, {adopt = null, keep = false, parent = null} = 
   } finally {
     pending.delete(tabId);
     if (parent && !(await getAmpTabs())[tabId]) {
-      await chrome.debugger.detach({tabId}).catch(() => {});
+      if (!standard) await chrome.debugger.detach({tabId}).catch(() => {});
       if (adopt == null) await ungroupTab({tabId, groupId, previousGroup});
     }
   }
@@ -336,7 +352,7 @@ export async function endTab(tabId, {ungroup = true, reason = "The tab is no lon
     await chrome.action.setBadgeText({tabId, text: null}).catch(() => {});
     if (ungroup || rec !== ended[0]) await ungroupTab(rec);
     await updateAmpGroups((groups) => void delete groups[tabId]);
-    await chrome.debugger.detach({tabId}).catch(() => {});
+    if (rec.mode !== "standard") await chrome.debugger.detach({tabId}).catch(() => {});
   }
   await badge();
 }
@@ -368,7 +384,7 @@ export async function openTab(thread, raw, effects) {
     }
     const opened = Date.now();
     await updateAmpTabs((tabs) => void (tabs[tab.id] = {
-      tabId: tab.id, opened: true, openedBy: thread, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
+      tabId: tab.id, opened: true, mode: "advanced", openedBy: thread, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
     }));
     await updateAmpGroups((groups) => void (groups[tab.id] = {tabId: tab.id, groupId, previousGroup: null}));
     // The user may have turned the setting off while the tab opened.

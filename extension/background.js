@@ -8,7 +8,7 @@
 // handoff. A reload of the extension ends every Amp tab.
 import "./crypto.js";
 import {session} from "./store.js";
-import {onLentSite} from "./scope.js";
+import {isWebStore, onLentSite} from "./scope.js";
 import {frameSessions} from "./cdp.js";
 import {allowMachine, denyMachine, getMachines, liveRequests, revokeMachine, setMachineAccess} from "./machines.js";
 import {connect, ensureConfig, focusOrOpenSetup, lastError, ready, reconnect, setRelay, socket} from "./transport.js";
@@ -37,7 +37,7 @@ chrome.debugger.onDetach.addListener(async ({tabId}, reason) => {
   const rec = (await getAmpTabs())[tabId];
   // A lent tab is attached once, so any detach ends it. A tab Amp opened attaches again on its next
   // command, unless the user clicked Cancel on Chrome's "started debugging" bar.
-  if (rec && (!rec.opened || reason === "canceled_by_user")) await endTab(tabId, {reason: "Chrome stopped Amp's access to the tab.", detachReason: reason});
+  if (rec && rec.mode !== "standard" && (!rec.opened || reason === "canceled_by_user")) await endTab(tabId, {reason: "Chrome stopped Amp's access to the tab.", detachReason: reason});
 });
 // A renamed or recoloured Amp group is the user's, and so are its tabs.
 chrome.tabGroups.onUpdated.addListener(async (group) => {
@@ -67,7 +67,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 chrome.tabs.onUpdated.addListener(async (tabId, change) => {
   if (change.status === "complete" && (await getHandoffs())[tabId]) await injectCard(tabId);
-  if (change.url && childLeftSite((await getAmpTabs())[tabId], change.url)) return endTab(tabId);
+  if (change.url) {
+    const rec = (await getAmpTabs())[tabId];
+    if (childLeftSite(rec, change.url) || (rec?.mode === "standard" && isWebStore(new URL(change.url)))) return endTab(tabId);
+  }
   if (!("groupId" in change) || pending.has(tabId)) return;
   const rec = (await getAmpTabs())[tabId];
   // Dragged out of the Amp group: the tab is the user's at once, even mid-command.
@@ -119,7 +122,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await reconnect();
       return {};
     }
-    if (message.action === "lend") await lend(message.tabId, {keep: !!message.keep});
+    if (message.action === "lend") await lend(message.tabId, {keep: !!message.keep, mode: message.mode === "standard" ? "standard" : "advanced"});
     if (message.action === "stop") await stop(Number(message.tabId));
     if (message.action === "access") await setAccess(Number(message.tabId), message.access);
     if (message.action === "openTabs") await setOpeningAllowed(!!message.enabled);
@@ -135,7 +138,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 async function state() {
   const cfg = await ensureConfig();
   const now = Date.now();
-  const tabs = (await liveAmpTabs()).map(({rec, info}) => ({tabId: rec.tabId, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by, onSite: onLentSite({...rec, anyOrigin: rec.access === "any"}, info.url)}));
+  const tabs = (await liveAmpTabs()).map(({rec, info}) => ({tabId: rec.tabId, mode: rec.mode, title: info.title, url: info.url, site: rec.site, access: rec.access, opened: !!rec.opened, lastUsedBy: info.last_used_by, onSite: onLentSite({...rec, anyOrigin: rec.access === "any"}, info.url)}));
   return {
     connected: ready,
     relay: cfg.relay,

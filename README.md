@@ -49,9 +49,12 @@ You'll need Chrome 116+ on any desktop OS.
 
 ## Usage
 
-Open a page, click the extension icon, and click **Lend this tab**. The tab joins the window's green **Amp** tab group, locked to that site: `support.example.com` is on the same site as `www.example.com`, but two `github.io` blogs are different sites, and IP addresses and `localhost` count only on the same port. Lending the same tab again moves the lock to the page it is on and keeps its access setting.
+Open a page, click the extension icon, choose a mode and click **Lend this tab**. The tab joins the window's green **Amp** tab group. The popup and `browser_status` show the mode. To switch, stop lending first. Amp never switches modes or repeats an action automatically.
 
-When Amp clicks, a green **Amp** cursor briefly marks the spot in the tab. Your own pointer stays where it is.
+- **Advanced** (default) uses Chrome's debugger for trusted input, screenshots and embedded frames. A green **Amp** cursor briefly marks clicks. The default site limit includes sibling subdomains like `support.example.com` and `www.example.com`, but separates `github.io` blogs and requires the same port for IP addresses and `localhost`.
+- **Standard** works without attaching Chrome's debugger, even when another extension opens an autofill menu. It defaults to the exact origin (scheme, host and port). It reads visible text and controls in the main document, clicks by ref, replaces text in native fields, selects options, scrolls, waits and navigates. Some pages ignore synthetic clicks, so check the result. Screenshots, coordinates, key presses, submit, rich editors and embedded frames need Advanced. If Chrome freezes the tab, bring it to the front.
+
+Dragging a tab into the group and letting Amp open a background tab use Advanced. Pages opened by a lent page inherit its mode. Lending on a new site keeps the mode and access setting.
 
 The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the tabs Amp opened if you let it. Dragging a tab into the group lends it, and dragging it out stops lending it. You can lend several tabs; lending another keeps the others lent.
 
@@ -101,10 +104,12 @@ Check **Setup and status** (**Manage** in the popup) first. Each failing check e
 - **HTTP 401 from the reflector after updating, while Chrome shows connected:** a self-hosted reflector is older than the extension. Redeploy it from `relay/` (see [Self-hosting](#self-hosting-the-reflector-relay)).
 - **Chrome could not read the request:** the browser address is from another Chrome profile or an earlier install. Ask the thread to pair again with the current address.
 - **Moving from the unpacked build to the store build:** install from the [Chrome Web Store](https://chromewebstore.google.com/detail/hgigeejknnccieodeahgkjbnjibenpib), then remove the unpacked **Amp Browser Bridge** in `chrome://extensions`. The store build has its own address and orbs key, so delete `~/.amp-browser-bridge/machine.json` on each runner and pair it again, and update your `BROWSER_BRIDGE_KEY` secret with the new orbs key (plus `amp orb restart-processes` in already-running orbs). Lend your tab again from the new extension's toolbar icon.
-- **"Another extension, such as a password manager, has a frame in this page":** Chrome won't let one extension use a tab that holds another extension's frame, such as 1Password's autofill menu. `browser_type` and `browser_fill` ask 1Password to skip the input or textarea until it loses focus (`data-1p-ignore`). Clicks can still open the menu. If a frame appears after you lend, Chrome ends the lend. Close the menu (Escape), check the page for any edits, then lend the tab again.
+- **"Another extension, such as a password manager, has a frame in this page":** Chrome can refuse or end an Advanced lend when an extension opens a frame. In Advanced, `browser_type` and `browser_fill` ask 1Password to skip the input or textarea until it loses focus (`data-1p-ignore`). A click can still open the menu. Check the page for edits before continuing. Choose Standard, or close the menu (Escape) before lending again in Advanced.
 - **Two Chrome browsers with one address** (a copied profile): connecting a second browser closes the first with *"Connected in another browser"*. Click **Reconnect** in the browser you want active.
 
 ## Tools
+
+This table describes Advanced. See [Usage](#usage) for the controls available in Standard.
 
 | Tool | Description |
 | --- | --- |

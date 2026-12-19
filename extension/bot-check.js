@@ -4,6 +4,7 @@ import {PROBE_SELECTORS, classifyChallenge, probePage} from "./challenge.js";
 import {sleep} from "./store.js";
 import {onLentSite} from "./scope.js";
 import {cdp, thaw} from "./cdp.js";
+import {requireStandardTab} from "./amp-tabs.js";
 
 export const CHALLENGE_WAIT_MS = 12_000;
 
@@ -23,6 +24,16 @@ export async function withChallenge(lend, result, waitMs) {
  */
 async function probeChallenge(lend) {
   const target = {tabId: lend.tabId};
+  if (lend.mode === "standard") {
+    const frames = await chrome.webNavigation.getAllFrames(target);
+    const top = frames?.find((f) => f.frameId === 0);
+    if (!top || !onLentSite(lend, top.url)) return null;
+    await requireStandardTab(lend);
+    const [reply] = await chrome.scripting.executeScript({target: {...target, documentIds: [top.documentId]}, injectImmediately: true, func: probePage, args: [PROBE_SELECTORS]}).catch(() => []);
+    const probe = reply?.result;
+    if (!probe || !onLentSite(lend, probe.url)) return null;
+    return {...probe, frameUrls: [...probe.frameUrls, ...frames.filter((f) => f.frameId).map((f) => f.url)].slice(0, 50)};
+  }
   const {frameTree} = await cdp(target, "Page.getFrameTree").catch(() => ({}));
   if (!frameTree) return null;
   const probe = await cdp(target, "Page.createIsolatedWorld", {frameId: frameTree.frame.id, worldName: "amp-browser-bridge"})
@@ -54,7 +65,7 @@ async function detectChallenge(lend, waitMs) {
   while (found.kind === "non-interactive" && Date.now() - started < waitMs) {
     await sleep(1000);
     // Only a running page clears its challenge.
-    await thaw(lend.tabId).catch(() => {});
+    if (lend.mode !== "standard") await thaw(lend.tabId).catch(() => {});
     // A challenge often clears by navigating; a page that can't be read yet counts as still waiting.
     const probe = await probeChallenge(lend);
     if (!probe) continue;
