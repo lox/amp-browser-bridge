@@ -12,7 +12,7 @@ import {isWebStore, onLentSite} from "./scope.js";
 import {frameSessions} from "./cdp.js";
 import {allowMachine, denyMachine, getMachines, liveRequests, revokeMachine, setMachineAccess} from "./machines.js";
 import {connect, ensureConfig, focusOrOpenSetup, lastError, ready, reconnect, setRelay, socket} from "./transport.js";
-import {badge, childLeftSite, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, lendChild, lendingParent, liveAmpTabs, looksAmp, openingAllowed, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
+import {badge, childLeftSite, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, lendChild, lendingParent, liveAmpTabs, looksAmp, openingMode, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
 import {continueHandoff, finishHandoff, getHandoffs, injectCard} from "./handoff.js";
 
 // Creating an alarm again restarts its timer, and the worker starts often; create it once.
@@ -69,7 +69,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change) => {
   if (change.status === "complete" && (await getHandoffs())[tabId]) await injectCard(tabId);
   if (change.url) {
     const rec = (await getAmpTabs())[tabId];
-    if (childLeftSite(rec, change.url) || (rec?.mode === "standard" && isWebStore(new URL(change.url)))) return endTab(tabId);
+    if (childLeftSite(rec, change.url) || (rec?.mode === "standard" && !rec.opened && isWebStore(new URL(change.url)))) return endTab(tabId);
   }
   if (!("groupId" in change) || pending.has(tabId)) return;
   const rec = (await getAmpTabs())[tabId];
@@ -122,10 +122,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await reconnect();
       return {};
     }
-    if (message.action === "lend") await lend(message.tabId, {keep: !!message.keep, mode: message.mode === "standard" ? "standard" : "advanced"});
+    if (message.action === "lend") await lend(message.tabId, {keep: !!message.keep, mode: message.mode});
     if (message.action === "stop") await stop(Number(message.tabId));
     if (message.action === "access") await setAccess(Number(message.tabId), message.access);
-    if (message.action === "openTabs") await setOpeningAllowed(!!message.enabled);
+    if (message.action === "openTabs") await setOpeningAllowed(!!message.enabled, message.advanced === true);
     if (message.action === "showTab") await showTab(message.tabId);
     return {};
   })().then(
@@ -149,7 +149,7 @@ async function state() {
     tabs,
     // Waiting handoffs, oldest first.
     handoffs: Object.values(await getHandoffs()).sort((a, b) => a.started - b.started).map((h) => ({tabId: h.tabId, message: h.message})),
-    canOpen: await openingAllowed(),
+    openingMode: await openingMode(),
     // Machines the user allowed, the orbs entry and the old shared key first, then the most recently used.
     machines: Object.values(await getMachines())
       .sort((a, b) => (b.kind === "orbs") - (a.kind === "orbs") || (b.kind === "legacy") - (a.kind === "legacy") || (b.lastUsed ?? 0) - (a.lastUsed ?? 0))

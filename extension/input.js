@@ -8,7 +8,7 @@ import {activeNodeInFrame, documentID, focusedState, resolveRef} from "./identit
 import {walkTree} from "./snapshot.js";
 import {pointState, uncovered} from "./hittest.js";
 import {CHALLENGE_WAIT_MS, withChallenge} from "./bot-check.js";
-import {standardRead} from "./standard.js";
+import {standardCommand} from "./standard.js";
 import {requireStandardTab} from "./amp-tabs.js";
 
 const WAIT_LIMIT_MS = 20_000;
@@ -303,7 +303,7 @@ export async function waitFor(target, lend, args) {
     return {url: current, met};
   }
   for (;;) {
-    const {url: current, met} = lend.mode === "standard" ? await standardRead(target, lend, {text, role, name, url}) : await readAdvanced();
+    const {url: current, met} = lend.mode === "standard" ? await standardCommand(target, lend, "wait_for", {text, role, name, url}) : await readAdvanced();
     const waited = Date.now() - started;
     if (met) return {matched: wanted, waited_ms: waited, url: current};
     if (waited >= limit) throw new Error(`Timed out after ${Math.round(limit / 1000)}s waiting for ${wanted}. The tab is at ${current}.`);

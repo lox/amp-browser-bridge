@@ -7,8 +7,6 @@ import {REFS_PER_TAB} from "./identity.js";
 import {requireLoadable, requireOnSite} from "./scope.js";
 import {SNAPSHOT_LIMIT} from "./snapshot.js";
 
-const ADVANCED = "Standard mode uses page controls by ref. Screenshots, coordinate clicks, key presses and submit need Advanced. Ask the user to stop lending and choose Advanced.";
-
 // Pin the injection to the checked document, not whichever page happens to be in the tab later.
 async function inject({tabId, thread}, lend, tool, args, effects) {
   const frame = await chrome.webNavigation.getFrame({tabId, frameId: 0});
@@ -30,14 +28,14 @@ async function inject({tabId, thread}, lend, tool, args, effects) {
   return result;
 }
 
-export function standardRead(target, lend, conditions) {
-  return inject(target, lend, "wait_for", conditions);
-}
-
 export async function standardCommand(target, lend, tool, args, effects) {
   if (tool === "snapshot") return withChallenge(lend, await inject(target, lend, tool, {}), 0);
+  if (tool === "wait_for") return inject(target, lend, tool, args);
   if (tool === "scroll") return inject(target, lend, tool, {dy: Number(args.delta_y)}, effects);
-  if (!["describe", "click", "fill", "type", "select"].includes(tool) || !args.ref || args.x != null || args.y != null || args.submit) throw new Error(ADVANCED);
+  if (!["describe", "click", "fill", "type", "select"].includes(tool) || !args.ref || args.x != null || args.y != null || args.submit) {
+    const next = lend.opened ? "The user can enable Advanced for new background tabs in Setup and status." : "Ask the user to stop lending and choose Advanced.";
+    throw new Error(`Standard mode uses page controls by ref. Screenshots, coordinate clicks, key presses and submit need Advanced. ${next}`);
+  }
   const value = String((tool === "type" ? args.text : args.value) ?? "");
   return inject(target, lend, tool, {ref: args.ref, value}, tool === "describe" ? null : effects);
 }

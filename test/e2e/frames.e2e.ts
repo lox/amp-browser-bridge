@@ -13,7 +13,7 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/frames.html'}
 // Every page tool names its Amp tab.
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(`${PAGE}/frames.html`)
-await message({ action: 'lend', tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 await message({ action: 'access', tabId, access: 'site' })
 
 // The test reads each frame's state through the page's own CDP session: same-site frames by

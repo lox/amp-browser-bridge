@@ -123,6 +123,7 @@ Let the user's own Amp threads read and, with the user's permission, operate the
 - **debugger**
 
   ```text copy Copy debugger
+  Standard is the default and never attaches the debugger. Users can opt into Advanced for an individual lend or for new background tabs.
   The extension attaches Chrome's debugger only to lent tabs, pages they open within the user's site limits, and tabs an Amp thread opens itself in the background. It detaches from a tab when the user stops lending it, closes it, or clicks Cancel on Chrome's debugging bar. It uses the DevTools protocol to read the page's accessibility tree (Accessibility.getFullAXTree), take screenshots (Page.captureScreenshot), and check what is under a point before a click (DOM.getNodeForLocation, DOM.getBoxModel). Unless the user makes a tab or a machine read-only, it dispatches clicks and keystrokes (Input.dispatchMouseEvent, Input.dispatchKeyEvent, Input.insertText) and navigates (Page.navigate) after the user allows the thread to act. Trusted input events and the full accessibility tree are not available through other extension APIs.
   ```
 

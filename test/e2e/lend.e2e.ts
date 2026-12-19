@@ -20,12 +20,12 @@ const frame = async () => (await targets()).some((t) => t.type === 'iframe' && t
   // Chromium can open the first page before the other extension's content script is ready.
   await pg('Page.reload')
   await until(async () => { await pg('Runtime.evaluate', { expression: `document.getElementById("other-extension-frame") || postMessage('other-extension-frame', '*')` }); return frame() })
-  const refused = await message({ action: 'lend', tabId })
+  const refused = await message({ action: 'lend', tabId, mode: 'advanced' })
   check("lending a page with another extension's frame explains why", refused.ok === false && /Another extension, such as a password manager/.test(refused.error), refused.error)
   await pg('Runtime.evaluate', { expression: `postMessage('other-extension-frame-remove', '*')` })
   await until(async () => !(await frame()))
 }
-await message({ action: 'lend', tabId: tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
 const st = await lent()
 check('a new lend allows actions, limited to its site', st?.url === `${PAGE}/` && st.access === 'site' && st.site === PAGE && st.opened_by_amp === false, st)
@@ -339,7 +339,7 @@ check('badge back to ON', await badgeIs('ON'))
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
-await message({ action: 'lend', tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 if (!await lent()) throw new Error('Could not re-lend before autofill')
 await evaluate(page, 'username.blur(); username.focus()')
 check('autofill can open again on the next focus', await until(frame))
@@ -350,7 +350,7 @@ check('a debugger detach replaces the earlier Stop with Chrome’s reason', awai
 
 // The same tab, with the other extension still open. A page can trigger another menu just
 // by opening a row and focusing a field, without any Bridge typing.
-await message({ action: 'lend', tabId, mode: 'standard' })
+await message({ action: 'lend', tabId })
 if ((await lent())?.mode !== 'standard' || !await frame()) throw new Error('Could not lend with the menu open')
 check('Standard can wait for a field before the first snapshot', !!(await call(A, 'wait_for', {role: 'textbox', name: 'Username', timeout_ms: 0})).result?.matched)
 check('Standard reads past an extension frame without reading inside it', (await call(A, 'snapshot')).result?.outline.includes('Username'))

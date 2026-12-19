@@ -43,6 +43,8 @@ const agentTabs = async () => ((await api('/status', A)).tabs as { tab: number; 
   check('open_tab on a 204: no tab left', (await until(async () => (await count()) === before, 30)) && (await agentTabs()).length === 0, { before, now: await count() })
 }
 
+// Only the debugger reports whether a navigation started a download.
+await message({ action: 'openTabs', enabled: true, advanced: true })
 const opened = await call(A, 'open_tab', { url: `${PAGE}/other.html` })
 const tab = opened.result?.tab
 check('open_tab on a normal page returns its tab', Number.isInteger(tab), opened)

@@ -3,7 +3,7 @@ import "./crypto.js";
 import {session} from "./store.js";
 import {LEGACY_REVOKED, admission, grantRefusal, requestPairing, touchMachine} from "./machines.js";
 import {runCommandWithTimeout} from "./commands.js";
-import {getAmpTabs, liveAmpTabs, openingAllowed} from "./amp-tabs.js";
+import {getAmpTabs, liveAmpTabs, openingMode} from "./amp-tabs.js";
 import {beginHandoff, finishHandoff, getHandoffs, waitHandoff} from "./handoff.js";
 
 async function handoffStatus(thread, owner) {
@@ -28,7 +28,7 @@ async function handoffStatus(thread, owner) {
 async function bridgeStatus(thread = "", who = null) {
   const tabs = (await liveAmpTabs()).map(({rec, info}) => ({...info, openedBy: rec.opened ? rec.openedBy : null}));
   // The tabs' and the user's own settings; machine.access says what this machine may do on top.
-  const canOpen = await openingAllowed();
+  const canOpen = !!await openingMode();
   const lent = tabs.filter((t) => !t.opened_by_amp);
   // Older plugins reuse an approval only in the calling thread's own tabs, so list only those.
   const own = tabs.filter((t) => t.opened_by_amp && t.openedBy === thread);

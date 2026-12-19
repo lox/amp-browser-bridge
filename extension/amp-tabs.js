@@ -33,7 +33,12 @@ export function updateAmpTabs(change) {
 }
 /** Tabs being lent or opened right now, whose moves into the Amp group are the extension's own. */
 export const pending = new Set();
-export const openingAllowed = async () => !!(await chrome.storage.local.get("allowAgentTabs")).allowAgentTabs;
+// Existing installs with only allowAgentTabs set also start in Standard.
+export async function openingMode() {
+  const {allowAgentTabs, advancedTabs} = await chrome.storage.local.get(["allowAgentTabs", "advancedTabs"]);
+  if (!allowAgentTabs) return null;
+  return advancedTabs ? "advanced" : "standard";
+}
 
 /** Amp tabs, the most recently lent or opened first. */
 const byLentAt = (tabs) => Object.values(tabs).sort((a, b) => b.lentAt - a.lentAt);
@@ -150,7 +155,9 @@ function joinAmpGroup(tab, collapsed) {
 }
 
 /** The site a tab is on: its scheme and registrable domain, by Chrome's own public suffix list, or its origin. */
-async function siteOf(tabId) {
+async function siteOf(tabId, mode, url) {
+  // Only the debugger supplies Chrome's registrable domain. Never guess it from the hostname.
+  if (mode === "standard") return {site: new URL(url).origin, domain: ""};
   const {frameTree} = await cdp({tabId}, "Page.getFrameTree");
   const domain = frameTree.frame.domainAndRegistry || "";
   const page = new URL(frameTree.frame.url);
@@ -190,7 +197,7 @@ export async function lendChild(tabId, parent, url) {
  * Lends a tab: moves it into its window's Amp group, or with adopt, takes a tab the user dragged
  * into that group as it is, if it is still there.
  */
-export async function lend(tabId, {adopt = null, keep = false, parent = null, mode = "advanced"} = {}) {
+export async function lend(tabId, {adopt = null, keep = false, parent = null, mode} = {}) {
   const tab = await chrome.tabs.get(tabId);
   if (parent) requireLoadable(new URL(tab.url), parent);
   if (!/^https?:/.test(tab.url || "")) throw new Error("Chrome only lets extensions control normal web pages, not browser pages or the Web Store.");
@@ -202,15 +209,14 @@ export async function lend(tabId, {adopt = null, keep = false, parent = null, mo
   if (keep && !previous?.opened) return;
   if (pending.has(tabId)) throw new Error("The tab is already being lent.");
   // A new mode requires Stop lending first. Links inherit their parent's mode, including on Any site.
-  mode = previous?.mode ?? parent?.mode ?? mode;
+  mode = previous?.mode ?? parent?.mode ?? (mode === "advanced" ? "advanced" : "standard");
   const standard = mode === "standard";
   if (standard) requireLoadable(new URL(tab.url));
   pending.add(tabId);
   let {groupId = null, previousGroup = null} = previous ?? {};
   try {
     if (!standard) await attach(tabId);
-    // Only the debugger supplies Chrome's registrable domain. Never guess it from the hostname.
-    const {site, domain} = parent && !parent.anyOrigin ? parent : standard ? {site: new URL(tab.url).origin, domain: ""} : await siteOf(tabId);
+    const {site, domain} = parent && !parent.anyOrigin ? parent : await siteOf(tabId, mode, tab.url);
     if (adopt != null) {
       groupId = adopt;
       // The user may have dragged it out again while the debugger attached.
@@ -365,7 +371,8 @@ export async function stop(tabId) {
 }
 
 export async function openTab(thread, raw, effects) {
-  if (!await openingAllowed()) throw new Error("The user hasn't let Amp open tabs. Ask them to turn on \"Let Amp open tabs\" in the extension popup, or to lend a tab.");
+  const mode = await openingMode();
+  if (!mode) throw new Error("The user hasn't let Amp open tabs. Ask them to turn on \"Let Amp open tabs\" in Setup and status, or to lend a tab.");
   const url = new URL(raw);
   requireLoadable(url);
   const win = await chrome.windows.getLastFocused({windowTypes: ["normal"]});
@@ -383,13 +390,14 @@ export async function openTab(thread, raw, effects) {
       throw new Error(`Could not put the new tab in an Amp tab group: ${error.message}`);
     }
     const opened = Date.now();
-    await updateAmpTabs((tabs) => void (tabs[tab.id] = {
-      tabId: tab.id, opened: true, mode: "advanced", openedBy: thread, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
-    }));
+    const rec = {
+      tabId: tab.id, opened: true, mode, openedBy: thread, access: "any", site: url.origin, domain: "", lentAt: opened, lastUsed: {thread, at: opened}, touched: opened, groupId, previousGroup: null,
+    };
+    await updateAmpTabs((tabs) => void (tabs[tab.id] = rec));
     await updateAmpGroups((groups) => void (groups[tab.id] = {tabId: tab.id, groupId, previousGroup: null}));
     // The user may have turned the setting off while the tab opened.
-    if (!await openingAllowed()) throw new Error("The user turned off \"Let Amp open tabs\" while the tab opened.");
-    await attach(tab.id);
+    if (await openingMode() !== mode) throw new Error("The user changed the background tab setting while the tab opened.");
+    if (mode === "advanced") await attach(tab.id);
     // Wait for the first load, so a snapshot right after sees the page. A tab whose URL started a
     // download, or answered without a page (204), says "complete" without ever committing a URL;
     // Chrome closes the download's tab a moment later, so keep waiting for that.
@@ -400,14 +408,14 @@ export async function openTab(thread, raw, effects) {
     }
     const now = await chrome.tabs.get(tab.id);
     if (now.status === "complete" && !now.url) throw new Error(`${url} opened no page: it started a download or answered without one.`);
-    // A redirect into the Web Store, after the debugger attached to the page before it.
+    // A redirect into the Web Store can happen after the initial URL check.
     if (now.url && isWebStore(new URL(now.url))) throw new Error("The tab reached the Web Store.");
-    await thaw(tab.id);
+    if (mode === "advanced") await thaw(tab.id);
     // The site it opened on, for when the user limits it to that site.
-    const at = await siteOf(tab.id).catch(() => null);
+    const at = await siteOf(tab.id, mode, now.url).catch(() => null);
     if (at) await updateAmpTabs((tabs) => void (tabs[tab.id] && Object.assign(tabs[tab.id], at)));
     await badge();
-    return withChallenge({tabId: tab.id, anyOrigin: true}, {tab: tab.id, url: now.url || url.toString(), title: now.title || ""}, CHALLENGE_WAIT_MS);
+    return withChallenge({...rec, anyOrigin: true, admit: effects.admit}, {tab: tab.id, mode, url: now.url || url.toString(), title: now.title || ""}, CHALLENGE_WAIT_MS);
   } catch (error) {
     // A failed open returns no tab id, so the agent could neither use nor close the tab: close it here.
     const last = await chrome.tabs.get(tab.id).catch(() => null);
@@ -448,8 +456,8 @@ async function closeWhenIdle(tabId) {
   if (now) await closeAmpTab(tabId);
 }
 
-export async function setOpeningAllowed(enabled) {
-  await chrome.storage.local.set({allowAgentTabs: enabled});
+export async function setOpeningAllowed(enabled, advanced) {
+  await chrome.storage.local.set({allowAgentTabs: enabled, advancedTabs: enabled && advanced});
   // Turning it off closes the tabs Amp opened, so nothing it opened keeps running in the background.
   if (!enabled) for (const rec of Object.values(await getAmpTabs())) if (rec.opened) await closeWhenIdle(rec.tabId).catch(() => {});
 }

@@ -55,7 +55,8 @@ On your computer, in Chrome's extension storage:
 
 - In local storage: a 256-bit routing secret, this browser's long-term P-256 identity key, the
   private key of the **Orbs** entry (handed out as the orbs key), the machines you paired (name,
-  public key, what each may do, when it was last used), and an optional custom reflector URL.
+  public key, what each may do, when it was last used), whether Amp may open background tabs
+  and which mode they use, and an optional custom reflector URL.
   Revoking a machine deletes its record, **New key** replaces the orbs key, and removing the
   extension deletes all of it.
 - Machines asking to pair, and those you denied, in session storage until Chrome quits.

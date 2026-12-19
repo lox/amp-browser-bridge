@@ -13,7 +13,7 @@ if (!(await until(async () => (await evaluate(page, `Object.keys(editors).length
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${url}'}).then(t => t[0].id)`)
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(url)
-await message({ action: 'lend', tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 await message({ action: 'access', tabId, access: 'site' })
 const value = (ed: string) => evaluate(page, `editors.${ed}()`)
 const snapshot = async (): Promise<string> => (await call(A, 'snapshot')).result.outline

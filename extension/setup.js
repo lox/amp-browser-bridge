@@ -79,12 +79,14 @@ function render(s) {
   else step("lent", "", TODO_LEND);
 
   // Rebuilt only when they change, so polling doesn't take focus off their buttons.
-  const lists = JSON.stringify([s.tabs, s.handoffs, s.machines, s.canOpen, Math.floor(Date.now() / 60_000)]);
+  const lists = JSON.stringify([s.tabs, s.handoffs, s.machines, s.openingMode, Math.floor(Date.now() / 60_000)]);
   if (lists !== listsShown) {
     listsShown = lists;
     $("ampTabs").replaceChildren(...s.tabs.map((t) => tabRow(t, s.handoffs.find((h) => h.tabId === t.tabId))));
     $("machines").replaceChildren(...(s.machines ?? []).map(machineRow));
-    $("canOpen").checked = !!s.canOpen;
+    $("canOpen").checked = !!s.openingMode;
+    $("backgroundMode").classList.toggle("hidden", !s.openingMode);
+    $("advancedTabs").checked = s.openingMode === "advanced";
   }
 }
 
@@ -116,7 +118,7 @@ function tabRow(t, waiting) {
   text.title = t.url;
   const sub = document.createElement("div");
   sub.className = "site muted";
-  sub.textContent = [t.opened ? "Opened by Amp" : siteName(t.site), t.access === "read" ? "read only" : t.access === "any" ? "any site" : ""].filter(Boolean).join(" · ");
+  sub.textContent = [t.opened ? "Opened by Amp" : siteName(t.site), t.mode === "advanced" ? "Advanced" : "Standard", t.access === "read" ? "read only" : t.access === "any" ? "any site" : ""].filter(Boolean).join(" · ");
   const info = document.createElement("div");
   info.append(text, sub);
   li.append(info, button("Show", () => chrome.runtime.sendMessage({action: "showTab", tabId: t.tabId})));
@@ -173,7 +175,7 @@ $("saveRelay").onclick = () => saveRelay($("relayInput").value);
 $("relayInput").onkeydown = (event) => event.key === "Enter" && saveRelay($("relayInput").value);
 $("resetRelay").onclick = () => saveRelay("");
 $("reconnect").onclick = () => ask({action: "reconnect"});
-$("canOpen").onchange = () => ask({action: "openTabs", enabled: $("canOpen").checked});
+$("canOpen").onchange = $("advancedTabs").onchange = () => ask({action: "openTabs", enabled: $("canOpen").checked, advanced: $("advancedTabs").checked});
 
 /** Copies a value the extension hands out, without ever rendering it on the page. */
 function copyButton(id, action, field, note) {

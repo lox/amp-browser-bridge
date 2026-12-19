@@ -46,7 +46,7 @@ const ref = (re: RegExp, s: string) => s.split('\n').find((l) => re.test(l))?.ma
   check('every page tool requires tab', optional.length === 0, optional)
 }
 
-const lend = (tabId: number) => message({ action: 'lend', tabId })
+const lend = (tabId: number) => message({ action: 'lend', tabId, mode: 'advanced' })
 const access = (to: 'read' | 'site' | 'any') => message({ action: 'access', tabId, access: to })
 const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
 // A person lends the tab they're looking at; Chrome drops input to a tab that was never shown.

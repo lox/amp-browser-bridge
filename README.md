@@ -51,10 +51,10 @@ You'll need Chrome 116+ on any desktop OS.
 
 Open a page, click the extension icon, choose a mode and click **Lend this tab**. The tab joins the window's green **Amp** tab group. The popup and `browser_status` show the mode. To switch, stop lending first. Amp never switches modes or repeats an action automatically.
 
-- **Advanced** (default) uses Chrome's debugger for trusted input, screenshots and embedded frames. A green **Amp** cursor briefly marks clicks. The default site limit includes sibling subdomains like `support.example.com` and `www.example.com`, but separates `github.io` blogs and requires the same port for IP addresses and `localhost`.
-- **Standard** works without attaching Chrome's debugger, even when another extension opens an autofill menu. It defaults to the exact origin (scheme, host and port). It reads visible text and controls in the main document, clicks by ref, replaces text in native fields, selects options, scrolls, waits and navigates. Some pages ignore synthetic clicks, so check the result. Screenshots, coordinates, key presses, submit, rich editors and embedded frames need Advanced. If Chrome freezes the tab, bring it to the front.
+- **Standard** (default) works without attaching Chrome's debugger, even when another extension opens an autofill menu. It reads visible text and controls in the main document, clicks by ref, replaces text in native fields, selects options, scrolls, waits and navigates. Some pages ignore synthetic clicks, so check the result. A site limit covers the exact origin (scheme, host and port).
+- **Advanced** uses Chrome's debugger for trusted input, screenshots, coordinate clicks, key presses, submit, rich editors and embedded frames. A green **Amp** cursor briefly marks clicks. The site limit includes sibling subdomains like `support.example.com` and `www.example.com`, but separates `github.io` blogs and requires the same port for IP addresses and `localhost`.
 
-Dragging a tab into the group and letting Amp open a background tab use Advanced. Pages opened by a lent page inherit its mode. Lending on a new site keeps the mode and access setting.
+Dragging a tab into the group always uses Standard. Pages opened by a lent page inherit its mode. Lending on a new site keeps the mode and access setting.
 
 The tabs in the **Amp** group are your *Amp tabs*: the tabs you lent, and the tabs Amp opened if you let it. Dragging a tab into the group lends it, and dragging it out stops lending it. You can lend several tabs; lending another keeps the others lent.
 
@@ -82,10 +82,11 @@ Turn on **Let Amp open tabs** on **Setup and status** to let threads open backgr
 
 - Like every Amp tab, any thread can use it. It starts on **Any site**, so a thread you let act can take it anywhere, and you can limit it in the popup on that tab.
 - It closes after 10 idle minutes, when you click **Close tab**, or when you turn **Let Amp open tabs** off. Lending it keeps it open as a lent tab.
-- Chrome freezes hidden background tabs, so each command wakes the tab first so the page still reacts.
+- Background tabs start in Standard. Tick **Use Advanced for new background tabs** in **Setup and status** to opt in. Existing tabs keep their mode. Turning off **Let Amp open tabs** resets the choice.
+- If Chrome freezes a Standard tab, click **Show** to wake it. Advanced wakes frozen tabs automatically.
 - Dragging it out of the group, editing the group, or cancelling Chrome's debugger bar turns it into a normal tab.
 
-**Known issue:** Chrome silently drops clicks and `submit` Enter keys on background tabs that have never been visible, even though the tool reports success. Click the tab (or **Show** on **Setup and status**) once to work around it.
+**Known issue:** Chrome can drop Advanced clicks and `submit` Enter keys on background tabs that have never been visible, even though the tool reports success. Click the tab (or **Show** on **Setup and status**) once to work around it.
 
 ### Bot checks
 
