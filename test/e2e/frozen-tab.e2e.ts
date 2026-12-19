@@ -7,7 +7,7 @@ const A = 'T-00000000-0000-0000-0000-00000000000a'
 
 const { send: sw } = await wakeWorker()
 await connect()
-await message({ action: 'openTabs', enabled: true })
+await message({ action: 'openTabs', enabled: true, advanced: true })
 const tab = (await call(A, 'open_tab', { url: `${PAGE}/?frozen` })).result?.tab
 
 const page = cdp((await targets()).find((t) => t.url === `${PAGE}/?frozen`).webSocketDebuggerUrl)

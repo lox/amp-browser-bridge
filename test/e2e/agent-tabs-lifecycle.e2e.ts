@@ -35,7 +35,8 @@ const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/'}).then(t => t[0].id)
 await message({ action: 'lend', tabId: lentId })
 await message({ action: 'access', tabId: lentId, access: 'read' })
 await call(A, 'snapshot', { tab: lentId })
-await message({ action: 'openTabs', enabled: true })
+// Exercise trusted Enter and screenshots on tabs Chrome has never shown.
+await message({ action: 'openTabs', enabled: true, advanced: true })
 check('status reports that Amp may open tabs', (await api('/status', B)).can_open_tabs === true)
 const opened = await call(B, 'open_tab', { url: `${PAGE}/other.html` })
 const tabB = opened.result?.tab
@@ -117,6 +118,9 @@ check('lent tab still lent', (await ampTabs()).find((t) => t.tab === lentId)?.ur
 // The user closing a tab Amp opened by hand.
 await message({ action: 'openTabs', enabled: true })
 const t4 = (await call(B, 'open_tab', { url: `${PAGE}/` })).result?.tab
+const defaultButton = refOf((await call(B, 'snapshot', { tab: t4 })).result, /button "Press me"/)
+const click = await call(B, 'click', { tab: t4, ref: defaultButton })
+check('after re-enabling, a Standard click works without showing the tab', click.result?.synthetic && (await call(B, 'snapshot', { tab: t4 })).result?.outline.includes('"Clicked!"') && !await ev(`chrome.tabs.get(${t4}).then(t => t.active)`))
 await ev(`chrome.tabs.remove(${t4})`)
 check('a tab the user closed is forgotten', await until(async () => !(await ampTabs()).some((t) => t.tab === t4)))
 

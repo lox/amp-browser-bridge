@@ -4,7 +4,7 @@ import {scanGeneratedClasses} from "./page.js";
 import {FRAME_DEPTH, cdp, frameDocument, frameTargets, world} from "./cdp.js";
 import {documentID, saveRefs} from "./identity.js";
 
-const SNAPSHOT_LIMIT = 120_000;
+export const SNAPSHOT_LIMIT = 120_000;
 // A <select> is a combobox too, but it holds options, not typed text; text comboboxes are editable.
 const EDITABLE = new Set(["textbox", "searchbox", "spinbutton"]);
 

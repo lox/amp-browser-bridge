@@ -20,12 +20,12 @@ const frame = async () => (await targets()).some((t) => t.type === 'iframe' && t
   // Chromium can open the first page before the other extension's content script is ready.
   await pg('Page.reload')
   await until(async () => { await pg('Runtime.evaluate', { expression: `document.getElementById("other-extension-frame") || postMessage('other-extension-frame', '*')` }); return frame() })
-  const refused = await message({ action: 'lend', tabId })
+  const refused = await message({ action: 'lend', tabId, mode: 'advanced' })
   check("lending a page with another extension's frame explains why", refused.ok === false && /Another extension, such as a password manager/.test(refused.error), refused.error)
   await pg('Runtime.evaluate', { expression: `postMessage('other-extension-frame-remove', '*')` })
   await until(async () => !(await frame()))
 }
-await message({ action: 'lend', tabId: tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 const lent = async () => (await api('/status', null)).tabs?.find((t: any) => t.tab === tabId)
 const st = await lent()
 check('a new lend allows actions, limited to its site', st?.url === `${PAGE}/` && st.access === 'site' && st.site === PAGE && st.opened_by_amp === false, st)
@@ -339,7 +339,7 @@ check('badge back to ON', await badgeIs('ON'))
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
-await message({ action: 'lend', tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 if (!await lent()) throw new Error('Could not re-lend before autofill')
 await evaluate(page, 'username.blur(); username.focus()')
 check('autofill can open again on the next focus', await until(frame))
@@ -347,4 +347,61 @@ check('a debugger detach replaces the earlier Stop with Chrome’s reason', awai
   const { tabs, last_ended_lend: last } = await api('/status', null)
   return !tabs.length && last?.tab === tabId && last.detach_reason === 'target_closed' && Object.keys(last).length === 4
 }))
+
+// The same tab, with the other extension still open. A page can trigger another menu just
+// by opening a row and focusing a field, without any Bridge typing.
+await message({ action: 'lend', tabId })
+if ((await lent())?.mode !== 'standard' || !await frame()) throw new Error('Could not lend with the menu open')
+check('Standard can wait for a field before the first snapshot', !!(await call(A, 'wait_for', {role: 'textbox', name: 'Username', timeout_ms: 0})).result?.matched)
+check('Standard reads past an extension frame without reading inside it', (await call(A, 'snapshot')).result?.outline.includes('Username'))
+await evaluate(page, `postMessage('other-extension-frame-remove', '*')`)
+if (!await until(async () => !await frame())) throw new Error('Menu did not close')
+await evaluate(page, `
+  username.blur();
+  document.body.insertAdjacentHTML('afterbegin', '<table><tr onclick="username.focus()"><td>Demo admin</td></tr></table><label>Choice<select><option>A</option><option>B</option></select></label><input type="password" aria-label="Passcode"><div contenteditable>private edit</div>');
+  username.oninput = () => document.title = 'Edited';
+`)
+const standard = (await call(A, 'snapshot')).result
+check('Standard omits field contents and editable text', !/private edit|second|Other extension/.test(standard.outline))
+const row = refOf(standard, /row "Demo admin"/)
+await message({action: 'access', tabId, access: 'read'})
+check('Standard honours read-only', /read only/.test((await call(A, 'click', {ref: row})).error) && !await frame())
+await message({action: 'access', tabId, access: 'site'})
+await evaluate(page, `document.body.insertAdjacentHTML('beforeend', '<div id="cover" style="position:fixed;inset:0;z-index:9999"></div>')`)
+check('Standard refuses a covered row', /covered/.test((await call(A, 'click', {ref: row})).error) && !await frame())
+await evaluate(page, `cover.remove()`)
+const opened = await call(A, 'click', {ref: row})
+check('Standard reports a synthetic row click and stays lent through autofill', opened.result?.synthetic && await until(frame) && (await lent())?.mode === 'standard', opened)
+const details = (await call(A, 'snapshot')).result
+const alias = refOf(details, /textbox "Username"/)
+const secret = refOf(details, /textbox "Passcode"/)
+const description = await call(A, 'describe', {ref: secret})
+const filled = await call(A, 'fill', {ref: secret, value: 'fixture'})
+check('Standard marks a password for redaction and omits its value from the result', description.result?.secret && filled.result?.filled === secret && !JSON.stringify(filled).includes('fixture') && !(await call(A, 'snapshot')).result.outline.includes('fixture'))
+check('a fresh snapshot invalidates old refs', /snapshot/.test((await call(A, 'type', {ref: alias, text: 'wrong'})).error) && await evaluate(page, `username.value === 'second'`))
+const fresh = (await call(A, 'snapshot')).result
+const field = refOf(fresh, /textbox "Username"/)
+check('Standard wait_for sees the row without replacing refs', !!(await call(A, 'wait_for', {role: 'row', name: 'demo', text: 'admin', timeout_ms: 0})).result?.matched)
+const edited = await call(A, 'type', {ref: field, text: 'local'})
+check('Standard replaces text and dispatches input with the frame present', edited.result?.typed === field && await evaluate(page, `username.value === 'local' && document.title === 'Edited'`), edited)
+check('Standard selects by label', (await call(A, 'select', {ref: refOf(fresh, /combobox "Choice"/), value: 'B'})).result?.value === 'B' && await evaluate(page, `document.querySelector('select').value === 'B'`))
+for (const [tool, args] of [['screenshot', {}], ['click', {x: 1, y: 1}], ['press', {key: 'Enter'}], ['type', {ref: field, text: 'wrong', submit: true}]] as const) {
+  const refused = await call(A, tool, args)
+  check(`Standard refuses ${tool} requiring Advanced before any input`, /Advanced/.test(refused.error) && !refused.unknown && await evaluate(page, `username.value === 'local'`), refused)
+}
+await evaluate(page, `username.replaceWith(username.cloneNode())`)
+check('Standard cannot act on a replacement with the same label', /snapshot/.test((await call(A, 'fill', {ref: field, value: 'wrong'})).error) && await evaluate(page, `username.value === 'local'`))
+const replacement = refOf((await call(A, 'snapshot')).result, /textbox "Username"/)
+await evaluate(page, `username.onfocus = () => username.readOnly = true`)
+const lostFocus = await call(A, 'fill', {ref: replacement, value: 'wrong'})
+check('Standard reports unknown after focus changes the field and sends no text', lostFocus.unknown === true && await evaluate(page, `username.readOnly && username.value === 'local'`))
+if (!(await call(A, 'handoff', {message: 'Check the field'})).result?.handoff_id) throw new Error('Standard handoff failed')
+check('Standard blocks reads and input during handoff', /handoff/.test((await call(A, 'snapshot')).error) && /handoff/.test((await call(A, 'click', {ref: replacement})).error))
+await message({action: 'continue', tabId})
+await message({action: 'stop', tabId})
+await message({action: 'lend', tabId, mode: 'standard'})
+check('Standard rejects refs from an earlier lend of the same document', /snapshot/.test((await call(A, 'describe', {ref: replacement})).error))
+check('Standard refuses navigation to another origin', /limited to/.test((await call(A, 'navigate', {url: 'http://localhost:8765/'})).error))
+await call(A, 'navigate', {url: `${PAGE}/challenge.html`})
+check('Standard detects the bot check after navigation', (await call(A, 'snapshot')).result?.challenge?.vendor === 'cloudflare')
 done()

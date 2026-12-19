@@ -12,7 +12,7 @@ import {HIDDEN} from "./snapshot.js";
  * snapshots keep theirs, which bounds session storage however many threads use a tab; an older
  * thread is told to take a new snapshot.
  */
-const REFS_PER_TAB = 8;
+export const REFS_PER_TAB = 8;
 export const forgetRefs = (tabId) => session.remove(`refs:${tabId}`);
 const withRefsLock = serial();
 export function saveRefs(tabId, thread, saved) {

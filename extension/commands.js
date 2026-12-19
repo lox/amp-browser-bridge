@@ -8,6 +8,7 @@ import {getHandoffs} from "./handoff.js";
 import {snapshot} from "./snapshot.js";
 import {click, describe, fill, navigate, press, screenshot, scroll, select, type, waitFor, waitForLoad} from "./input.js";
 import {withChallenge} from "./bot-check.js";
+import {standardCommand} from "./standard.js";
 
 const COMMAND_TIMEOUT_MS = 60_000;
 
@@ -43,7 +44,7 @@ async function runCommand(thread, tool, rawArgs, admit) {
     tabId = policy.tabId;
     // A reload of the extension detaches the debugger; attach again on first use. Closing needs
     // no debugger, so it works on a tab Chrome won't let it attach to, such as the Web Store.
-    if (tool !== "close_tab") {
+    if (tool !== "close_tab" && policy.mode !== "standard") {
       if (policy.opened) await attach(tabId);
       await thaw(tabId);
       if (INPUT.has(tool)) await wake(tabId);
@@ -113,6 +114,9 @@ async function execute(thread, lend, tool, args, effects) {
   if ((await getHandoffs())[lend.tabId]) throw new Error("The user has the tab for a handoff. Wait for browser_handoff to return, or call it again if it failed; browser_status shows whether the user continued.");
   const tab = await chrome.tabs.get(lend.tabId);
   requireOnSite(lend, tab.url);
+  if (lend.mode === "standard") lend.admit = effects.admit;
+  if (tool === "scroll" && !(Math.abs(Number(args.delta_y)) <= 10_000)) throw new Error("delta_y must be between -10000 and 10000.");
+  if (lend.mode === "standard" && tool !== "navigate" && tool !== "wait_for") return standardCommand(target, lend, tool, args, effects);
   switch (tool) {
     case "snapshot": return withChallenge(lend, await snapshot(target, lend, tab), 0);
     case "describe": return describe(target, lend, tab, args.ref, args.x, args.y);

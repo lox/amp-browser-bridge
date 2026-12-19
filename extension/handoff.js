@@ -15,7 +15,9 @@ export const getHandoffs = async () => (await session.get("handoffs")) ?? {};
 export async function injectCard(tabId) {
   const handoff = (await getHandoffs())[tabId];
   if (!handoff) return;
-  await thaw(handoff.tabId).catch(() => {});
+  if (handoff.mode === "standard") {
+    if ((await chrome.tabs.get(tabId)).frozen) return;
+  } else await thaw(handoff.tabId).catch(() => {});
   await chrome.scripting.executeScript({target: {tabId: handoff.tabId}, world: "ISOLATED", func: showCard, args: [handoff.message]}).catch(() => {});
 }
 
@@ -44,7 +46,7 @@ export function beginHandoff(thread, message, tab, owner) {
     if (running.get(tabId) > 0) return {error: "Wait for the running browser command to finish before handing off."};
     const id = randomHex8();
     const started = Date.now();
-    handoffs[tabId] = {id, thread, owner, tabId, message, started};
+    handoffs[tabId] = {id, thread, owner, tabId, message, started, mode: policy.mode};
     const latest = (await session.get("latestHandoff")) || {};
     latest[`${owner} ${thread}`] = {id, message, started};
     await chrome.storage.session.set({handoffs, latestHandoff: latest});

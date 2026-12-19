@@ -34,6 +34,7 @@
   #waitNote { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; color: var(--wait); }
   #waitNote span { flex: 1 1 auto; min-width: 0; }
   #controls > .row { margin-top: 10px; }
+  #modeHint { margin-top: 6px; }
   #controls.unlent #lend { width: 100%; }
   #controls:not(.unlent) .row button, #continue { padding: 2px 8px; font-size: 12.5px; }
   #stop { border-color: transparent; background: none; color: var(--muted); margin-left: auto; }
@@ -59,6 +60,13 @@
 <section id="controls" class="block hidden">
   <div id="hereTitle" class="ell"></div>
   <div id="lastUsed" class="muted small ell"></div>
+  <div id="mode">
+    <div class="access" role="group" aria-label="Lending mode" aria-describedby="modeHint">
+      <button id="standard" aria-pressed="true">Standard</button>
+      <button id="advanced" aria-pressed="false">Advanced</button>
+    </div>
+    <div id="modeHint" class="small muted" aria-live="polite">No debugger, screenshots or key presses. Limited to this origin by default.</div>
+  </div>
   <div id="waitNote" class="hidden"><span id="waitText"></span><button id="continue" class="primary">Continue</button></div>
   <div id="here" class="hidden">
     <div id="access" class="access" role="group" aria-label="What Amp may do">

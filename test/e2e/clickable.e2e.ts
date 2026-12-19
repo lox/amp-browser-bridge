@@ -12,7 +12,7 @@ const tabId = await evaluate(sw, `chrome.tabs.query({url: '${PAGE}/apps.html'}).
 // Every page tool names its Amp tab.
 const call = (thread: string, tool: string, args: object = {}) => callTool(thread, tool, { tab: tabId, ...args })
 await showTab(`${PAGE}/apps.html`)
-await message({ action: 'lend', tabId })
+await message({ action: 'lend', tabId, mode: 'advanced' })
 await message({ action: 'access', tabId, access: 'site' })
 const out = () => evaluate(page, `document.getElementById('out').textContent`)
 

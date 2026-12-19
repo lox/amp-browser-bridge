@@ -92,6 +92,7 @@ function render(s) {
   // This tab. Stop lending and Close tab are local, so they show while disconnected too.
   $("controls").classList.toggle("hidden", !s.connected && !here);
   $("controls").classList.toggle("unlent", !here);
+  $("mode").classList.toggle("hidden", !!here);
   $("hereTitle").textContent = here?.title || activeTab.title || "This tab";
   $("hereTitle").title = here?.url || activeTab.url || "";
   // Lending again keeps a tab Amp opened, or moves a lent tab's site to the page it is on now.
@@ -103,12 +104,14 @@ function render(s) {
   $("stop").classList.toggle("hidden", !here);
   $("here").classList.toggle("hidden", !here);
   if (here) {
+    if ($("advanced").ariaPressed === "true") chooseMode($("standard"));
     $("stop").textContent = here.opened ? "Close tab" : "Stop lending";
     $("siteAccess").textContent = siteName(here.site);
     $("siteAccess").title = `Only ${here.site}`;
     for (const b of $("access").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.access === here.access));
     $("lastUsed").replaceChildren(
-      ...(here.opened ? ["Opened by Amp · closes after 10 idle min"] : here.lastUsedBy ? ["Used by ", threadLink(here.lastUsedBy)] : ["Not used yet"]),
+      here.mode === "advanced" ? "Advanced · " : "Standard · ",
+      ...(here.opened ? ["Closes after 10 idle min"] : here.lastUsedBy ? ["Used by ", threadLink(here.lastUsedBy)] : ["Not used yet"]),
     );
   } else $("lastUsed").textContent = `${hostOf(activeTab.url) || "This tab"} · not lent`;
 
@@ -152,7 +155,14 @@ async function openSetup() {
 }
 
 $("openSetup").onclick = $("manage").onclick = () => openSetup();
-$("lend").onclick = () => ask({action: "lend", tabId: activeTab.id, keep: $("lend").textContent === "Keep this tab"});
+const standardHint = $("modeHint").textContent;
+const choices = $("mode").querySelectorAll("button");
+function chooseMode(choice) {
+  for (const b of choices) b.ariaPressed = String(b === choice);
+  $("modeHint").textContent = choice.id === "advanced" ? "Full controls and screenshots. Chrome shows a debugging banner." : standardHint;
+}
+for (const choice of choices) choice.onclick = () => chooseMode(choice);
+$("lend").onclick = () => ask({action: "lend", tabId: activeTab.id, mode: $("mode").querySelector('[aria-pressed="true"]').id, keep: $("lend").textContent === "Keep this tab"});
 $("stop").onclick = () => ask({action: "stop", tabId: activeTab.id});
 $("continue").onclick = () => ask({action: "continue", tabId: activeTab.id});
 for (const b of $("access").querySelectorAll("button")) b.onclick = () => ask({action: "access", tabId: activeTab.id, access: b.dataset.access});
