@@ -321,6 +321,13 @@ check('badge back to ON', await badgeIs('ON'))
 {
   await call(A, 'navigate', { url: `${PAGE}/` })
   await evaluate(page, `
+    document.dispatchEvent(new Event('turbo:before-cache'));
+    window.cachedBody = document.body.cloneNode(true);
+    document.body.replaceWith(document.createElement('body'));
+  `)
+  check('a page cache snapshot excludes Amp’s hint', await evaluate(page, `!cachedBody.hasAttribute('data-1p-ignore')`))
+  check('a replacement body gets the hint without another navigation', await suppressed())
+  await evaluate(page, `
     document.body.innerHTML = '<input id="username" autocomplete="username" aria-label="Username"><textarea id="notes" aria-label="Notes" data-1p-ignore></textarea><input id="admin">';
     admin.onfocus = () => {
       if (!admin.closest('[data-1p-ignore]')) postMessage('other-extension-frame', '*');

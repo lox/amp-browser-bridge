@@ -77,14 +77,21 @@ export function syntheticStillVisible() {
 // replacement supplied by the site, even if it too has an empty value.
 export function suppressAutofill() {
   const hint = "data-1p-ignore";
-  if (globalThis.ampAutofill || document.body?.hasAttribute(hint)) return;
+  if (globalThis.ampAutofill) return;
   const runtime = globalThis.chrome.runtime;
-  const attr = document.createAttribute(hint);
+  let attr;
+  const removeHint = () => {
+    if (attr?.value === "") attr.ownerElement?.removeAttributeNode(attr);
+    attr = null;
+  };
   const apply = () => {
-    if (!document.body) return;
-    observer.disconnect();
-    if (document.body.hasAttribute(hint)) restore();
-    else document.body.setAttributeNode(attr);
+    if (document.documentElement) observer.observe(document.documentElement, {childList: true});
+    const body = document.body;
+    if (attr?.ownerElement === body) return;
+    removeHint();
+    if (!body || body.hasAttribute(hint)) return;
+    attr = document.createAttribute(hint);
+    body.setAttributeNode(attr);
   };
   const observer = new MutationObserver(apply);
   const onMessage = (message, sender, reply) => {
@@ -96,8 +103,10 @@ export function suppressAutofill() {
     observer.disconnect();
     clearInterval(timer);
     window.removeEventListener("pagehide", restore);
+    document.removeEventListener("turbo:before-cache", removeHint);
+    document.removeEventListener("turbo:render", apply);
     delete globalThis.ampAutofill;
-    if (attr.value === "") attr.ownerElement?.removeAttributeNode(attr);
+    removeHint();
     if (runtime.id) runtime.onMessage.removeListener(onMessage);
   };
   // Reloading the extension invalidates the isolated world without sending Stop.
@@ -105,8 +114,11 @@ export function suppressAutofill() {
   globalThis.ampAutofill = true;
   runtime.onMessage.addListener(onMessage);
   window.addEventListener("pagehide", restore);
-  if (document.body) apply();
-  else observer.observe(document, {childList: true, subtree: true});
+  // Turbo clones the current body for Back, and can render without replacing the body.
+  document.addEventListener("turbo:before-cache", removeHint);
+  document.addEventListener("turbo:render", apply);
+  observer.observe(document, {childList: true});
+  apply();
 }
 
 export function focusField(select) {

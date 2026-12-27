@@ -1,6 +1,6 @@
 // Amp tabs: the tabs the user lent and the tabs Amp opened, their records, the green Amp group,
 // lending, opening, closing and ending them, and the toolbar badge.
-import {serial, session, withStateLock} from "./store.js";
+import {serial, session, sleep, withStateLock} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable, onLentSite} from "./scope.js";
 import {attach, cdp, thaw} from "./cdp.js";
 import {liveRequests} from "./machines.js";
@@ -32,12 +32,13 @@ export async function syncAutofill(tabId) {
     requireLoadable(new URL(frame.url));
     const {ampTabs, handoffs} = await chrome.storage.session.get(["ampTabs", "handoffs"]);
     const rec = ampTabs?.[tabId];
-    if (rec?.mode !== "advanced" || rec.access === "read" || handoffs?.[tabId] || !onLentSite({...rec, anyOrigin: rec.access === "any"}, frame.url)) {
-      // After revocation only notify an existing script. Never inject into an off-site page.
-      await chrome.tabs.sendMessage(tabId, "restoreAutofill", {documentId: frame.documentId});
-      return;
-    }
-    await chrome.scripting.executeScript({target: {tabId, documentIds: [frame.documentId]}, injectImmediately: true, func: suppressAutofill});
+    const suppress = rec?.mode === "advanced" && rec.access !== "read" && !handoffs?.[tabId] && onLentSite({...rec, anyOrigin: rec.access === "any"}, frame.url);
+    // After revocation only notify an existing script. Never inject into an off-site page.
+    const update = suppress
+      ? chrome.scripting.executeScript({target: {tabId, documentIds: [frame.documentId]}, injectImmediately: true, func: suppressAutofill})
+      : chrome.tabs.sendMessage(tabId, "restoreAutofill", {documentId: frame.documentId});
+    // A frozen renderer processes the queued update on thaw. Don't hold up Stop or handoff.
+    await Promise.race([update, sleep(300)]);
   } catch {
     // Best effort: Chrome may already have replaced the page or closed the tab.
   }
