@@ -47,8 +47,15 @@ check('a tab lent from a leftover Amp group returns ungrouped', (await ev(`chrom
 
 // Reload on chrome://extensions wipes session storage without Stop: startup puts the lent tab back in Work
 // while leaving the user's own green "Amp" group untouched.
-await message({ action: 'lend', tabId: lentId })
+const ignored = (tabId: number) => ev(`chrome.scripting.executeScript({target: {tabId: ${tabId}}, func: () => document.body.hasAttribute('data-1p-ignore')}).then(([r]) => r.result)`)
+await message({ action: 'lend', tabId: lentId, mode: 'advanced' })
+check('only the Advanced tab suppresses suggestions on this site', await ignored(lentId) && !await ignored(other))
+await message({ action: 'access', tabId: lentId, access: 'read' })
+check('read-only access restores suggestions', !await ignored(lentId))
+await message({ action: 'access', tabId: lentId, access: 'site' })
+check('returning to site access suppresses suggestions', await ignored(lentId))
 ;({ send: sw } = await reloadExtension())
 check('after extension reload the lent tab is back in Work', await until(async () => { const r = await groupOf(lentId); return r?.title === 'Work' && r.color === 'blue' }), await groupOf(lentId))
+check('extension reload restores suggestions without a Stop', await until(async () => !await ignored(lentId)))
 check("the user's own green \"Amp\" group is untouched", (await groupOf(mine))?.id === mineGroup)
 done()

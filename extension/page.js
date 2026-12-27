@@ -73,6 +73,42 @@ export function syntheticStillVisible() {
   return r.width > 0 && r.height > 0;
 }
 
+// In the extension's isolated world. Keep the actual attribute node so we never remove a
+// replacement supplied by the site, even if it too has an empty value.
+export function suppressAutofill() {
+  const hint = "data-1p-ignore";
+  if (globalThis.ampAutofill || document.body?.hasAttribute(hint)) return;
+  const runtime = globalThis.chrome.runtime;
+  const attr = document.createAttribute(hint);
+  const apply = () => {
+    if (!document.body) return;
+    observer.disconnect();
+    if (document.body.hasAttribute(hint)) restore();
+    else document.body.setAttributeNode(attr);
+  };
+  const observer = new MutationObserver(apply);
+  const onMessage = (message, sender, reply) => {
+    if (message !== "restoreAutofill") return;
+    restore();
+    reply(true);
+  };
+  const restore = () => {
+    observer.disconnect();
+    clearInterval(timer);
+    window.removeEventListener("pagehide", restore);
+    delete globalThis.ampAutofill;
+    if (attr.value === "") attr.ownerElement?.removeAttributeNode(attr);
+    if (runtime.id) runtime.onMessage.removeListener(onMessage);
+  };
+  // Reloading the extension invalidates the isolated world without sending Stop.
+  const timer = setInterval(() => { if (!runtime.id) restore(); }, 1000);
+  globalThis.ampAutofill = true;
+  runtime.onMessage.addListener(onMessage);
+  window.addEventListener("pagehide", restore);
+  if (document.body) apply();
+  else observer.observe(document, {childList: true, subtree: true});
+}
+
 export function focusField(select) {
   // Chrome detaches the debugger if 1Password opens its inline frame. Removing the hint
   // while the field still has focus can open it too, so wait for the field's own blur.

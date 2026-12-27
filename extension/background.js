@@ -12,7 +12,7 @@ import {isWebStore, onLentSite} from "./scope.js";
 import {frameSessions} from "./cdp.js";
 import {allowMachine, denyMachine, getMachines, liveRequests, revokeMachine, setMachineAccess} from "./machines.js";
 import {connect, ensureConfig, focusOrOpenSetup, lastError, ready, reconnect, setRelay, socket} from "./transport.js";
-import {badge, childLeftSite, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, lendChild, lendingParent, liveAmpTabs, looksAmp, openingMode, pending, setAccess, setOpeningAllowed, showTab, stop} from "./amp-tabs.js";
+import {badge, childLeftSite, clearStaleGroups, closeIdleTabs, endTab, getAmpTabs, isAmpGroup, lend, lendChild, lendingParent, liveAmpTabs, looksAmp, openingMode, pending, setAccess, setOpeningAllowed, showTab, stop, syncAutofill} from "./amp-tabs.js";
 import {continueHandoff, finishHandoff, getHandoffs, injectCard} from "./handoff.js";
 
 // Creating an alarm again restarts its timer, and the worker starts often; create it once.
@@ -60,6 +60,9 @@ function finishChild({tabId, frameId, url, error}) {
   parent.then((rec) => lendChild(tabId, error ? null : rec, url)).catch(() => {});
 }
 chrome.webNavigation.onCommitted.addListener(finishChild);
+chrome.webNavigation.onCommitted.addListener(async ({tabId, frameId}) => {
+  if (frameId === 0 && (await getAmpTabs())[tabId]?.mode === "advanced") await syncAutofill(tabId);
+});
 chrome.webNavigation.onErrorOccurred.addListener(finishChild);
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   children.delete(tabId);
