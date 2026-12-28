@@ -10,7 +10,7 @@ await connect()
 
 // The lent tab starts inside the user's "Work" group; another tab sits in a green "Amp" group of the user's own.
 const lentId = await ev(`chrome.tabs.query({url: '${PAGE}/*'}).then(t => t[0].id)`)
-const other = await ev(`chrome.tabs.create({url: '${PAGE}/other.html', active: false}).then(t => t.id)`)
+const other = await ev(`chrome.tabs.create({url: '${PAGE}/?other', active: false}).then(t => t.id)`)
 const mine = await ev(`chrome.tabs.create({url: '${PAGE}/other.html?mine', active: false}).then(t => t.id)`)
 const mineGroup = await ev(`chrome.tabs.group({tabIds: [${mine}]}).then(g => chrome.tabGroups.update(g, {title: 'Amp', color: 'green'})).then(g => g.id)`)
 const workGroup = await ev(`chrome.tabs.group({tabIds: [${lentId}]}).then(g => chrome.tabGroups.update(g, {title: 'Work', color: 'blue'})).then(g => g.id)`)
@@ -47,8 +47,15 @@ check('a tab lent from a leftover Amp group returns ungrouped', (await ev(`chrom
 
 // Reload on chrome://extensions wipes session storage without Stop: startup puts the lent tab back in Work
 // while leaving the user's own green "Amp" group untouched.
-await message({ action: 'lend', tabId: lentId })
+const ignored = (tabId: number) => ev(`chrome.scripting.executeScript({target: {tabId: ${tabId}}, func: () => document.querySelector('#q').hasAttribute('data-1p-ignore')}).then(([r]) => r.result)`)
+await message({ action: 'lend', tabId: lentId, mode: 'advanced' })
+check('only the Advanced tab suppresses suggestions on this site', await ignored(lentId) && !await ignored(other))
+await message({ action: 'access', tabId: lentId, access: 'read' })
+check('read-only access restores suggestions', !await ignored(lentId))
+await message({ action: 'access', tabId: lentId, access: 'site' })
+check('returning to site access suppresses suggestions', await ignored(lentId))
 ;({ send: sw } = await reloadExtension())
 check('after extension reload the lent tab is back in Work', await until(async () => { const r = await groupOf(lentId); return r?.title === 'Work' && r.color === 'blue' }), await groupOf(lentId))
+check('extension reload restores suggestions without a Stop', await until(async () => !await ignored(lentId)))
 check("the user's own green \"Amp\" group is untouched", (await groupOf(mine))?.id === mineGroup)
 done()

@@ -52,4 +52,18 @@ await freeze()
 const challenge = (await call(A, 'snapshot', { tab })).result?.challenge
 check('snapshot of a frozen tab reports a bot check', challenge?.vendor === 'cloudflare' && challenge.kind === 'interactive', challenge)
 await call(A, 'close_tab', { tab })
+
+// Stop must return before a frozen renderer can acknowledge page cleanup.
+const lent = await evaluate(sw, `chrome.tabs.create({url: '${PAGE}/?stop', active: false}).then(t => t.id)`)
+await until(async () => (await evaluate(sw, `chrome.tabs.get(${lent}).then(t => t.status)`)) === 'complete')
+const bg = cdp((await targets()).find((t) => t.url === `${PAGE}/?stop`).webSocketDebuggerUrl)
+await message({ action: 'lend', tabId: lent, mode: 'advanced' })
+if (!await evaluate(bg, `document.querySelector('#q').hasAttribute('data-1p-ignore')`)) throw new Error('Missing field hint before freeze')
+await bg('Page.setWebLifecycleState', { state: 'frozen' })
+if (!await until(() => evaluate(sw, `chrome.tabs.get(${lent}).then(t => t.frozen)`))) throw new Error('Lent tab did not freeze')
+const stop = message({ action: 'stop', tabId: lent })
+check('Stop answers without waiting for a frozen page', await Promise.race([stop.then(r => r.ok), Bun.sleep(2000).then(() => false)]))
+await bg('Page.setWebLifecycleState', { state: 'active' })
+await stop
+check('the page restores suggestions on thaw', await until(() => evaluate(bg, `!document.querySelector('#q').hasAttribute('data-1p-ignore')`)))
 done()

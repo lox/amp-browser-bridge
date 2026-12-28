@@ -269,6 +269,8 @@ await message({ action: 'access', tabId, access: 'site' })
 // Handoff: the card appears, and only a trusted click on Continue finishes it.
 const id = (await call(A, 'handoff', { message: 'Sign in, then click Continue' })).result?.handoff_id
 const page = cdp((await pageTarget()).webSocketDebuggerUrl)
+const suppressed = () => evaluate(page, `document.querySelector('#q, #admin').hasAttribute('data-1p-ignore')`)
+check('the user gets autofill during handoff', !await suppressed())
 const badgeIs = (want: string) => until(async () => { ({ send: sw } = await wakeWorker()); return (await evaluate(sw, `chrome.action.getBadgeText({tabId: ${tabId}})`)) === want })
 check('badge shows WAIT', typeof id === 'string' && (await badgeIs('WAIT')))
 check('handoff still waiting', (await api(`/handoff/${id}?wait=200`, A)).result?.waiting === true)
@@ -285,6 +287,7 @@ await evaluate(page, `(() => { const p = Object.assign(document.createElement('i
 await trustedClick(page, r.left + 30, r.bottom - 26)
 const finished = await api(`/handoff/${id}?wait=3000`, A)
 check('trusted click on Continue finishes the handoff', finished.result?.continued === true, finished)
+check('Continue suppresses suggestions again', await suppressed())
 const afterContinue = (await call(A, 'snapshot')).result
 check('card removed and post-handoff snapshot hides password entered during handoff', (await until(async () => !(await evaluate(page, `!!document.getElementById('__amp_handoff')`)))) && !!afterContinue?.outline && !afterContinue.outline.includes('handoff-s3cret'), afterContinue?.outline)
 check('badge back to ON', await badgeIs('ON'))
@@ -317,8 +320,32 @@ check('badge back to ON', await badgeIs('ON'))
 // the lend. On the next manual focus it should be free to offer suggestions again.
 {
   await call(A, 'navigate', { url: `${PAGE}/` })
+  if (!await until(suppressed)) throw new Error('Missing field hint after navigation')
   await evaluate(page, `
-    document.body.innerHTML = '<input id="username" autocomplete="username" aria-label="Username"><textarea id="notes" aria-label="Notes" data-1p-ignore></textarea>';
+    document.dispatchEvent(new Event('turbo:before-cache'));
+    new Promise(resolve => setTimeout(() => {
+      window.cachedBody = document.body.cloneNode(true);
+      resolve();
+    }, 0))
+  `)
+  check('a page cache snapshot excludes Amp’s hint', await evaluate(page, `!cachedBody.querySelector('#q').hasAttribute('data-1p-ignore')`))
+  check('suggestions stay suppressed if caching does not trigger a render', await until(suppressed))
+  await evaluate(page, `
+    document.body.replaceWith(document.createElement('body'));
+    document.body.innerHTML = '<form><input id="username" autocomplete="username" aria-label="Username"><textarea id="notes" aria-label="Notes" data-1p-ignore></textarea><textarea id="extra"></textarea></form><input id="admin">';
+    admin.onfocus = () => {
+      if (!admin.hasAttribute('data-1p-ignore')) postMessage('other-extension-frame', '*');
+    };
+    queueMicrotask(() => {
+      window.marked = [admin, username, extra].every(el => el.hasAttribute('data-1p-ignore'));
+      admin.focus();
+    });
+  `)
+  check('direct and nested fields in a replacement body get hints by the next microtask', await evaluate(page, 'window.marked'))
+  await evaluate(page, `
+    extra.setAttributeNode(document.createAttribute('data-1p-ignore'));
+    // Exercise the fill/type fallback when the page removes a hint.
+    username.removeAttribute('data-1p-ignore');
     const offer = () => {
       if (!username.hasAttribute('data-1p-ignore')) postMessage('other-extension-frame', '*');
     };
@@ -326,6 +353,7 @@ check('badge back to ON', await badgeIs('ON'))
     username.addEventListener('input', offer);
   `)
   const fields = (await call(A, 'snapshot')).result
+  check('Advanced suppresses page-initiated focus after navigation', fields && await suppressed() && await evaluate(page, `document.activeElement === admin`) && !await frame())
   const ref = refOf(fields, /textbox "Username"/)
   const filled = await call(A, 'fill', { ref, value: 'first' })
   check('fill keeps focus and the lend without opening the autofill frame', filled.result?.filled && await lent() && await evaluate(page, `document.activeElement === username && username.value === 'first'`), filled)
@@ -338,11 +366,16 @@ check('badge back to ON', await badgeIs('ON'))
 
 await message({ action: 'stop', tabId })
 check('stop lending clears the tab', !(await lent()))
+check('Stop removes only Amp’s hints', !await suppressed() && await evaluate(page, `notes.hasAttribute('data-1p-ignore') && extra.hasAttribute('data-1p-ignore')`))
+await evaluate(page, `admin.focus()`)
+check('the same focus opens the simulated menu after Stop', await until(frame))
+await evaluate(page, `postMessage('other-extension-frame-remove', '*')`)
+if (!await until(async () => !await frame())) throw new Error('Menu did not close after Stop')
 check('a tab lent three times leaves no Amp group behind', (await evaluate(sw, `chrome.tabs.get(${tabId}).then(t => t.groupId)`)) === -1)
 await message({ action: 'lend', tabId, mode: 'advanced' })
 if (!await lent()) throw new Error('Could not re-lend before autofill')
-await evaluate(page, 'username.blur(); username.focus()')
-check('autofill can open again on the next focus', await until(frame))
+await evaluate(page, `username.onfocus = () => postMessage('other-extension-frame', '*'); username.focus()`)
+check('a manager can ignore the hint and open anyway', await until(frame))
 check('a debugger detach replaces the earlier Stop with Chrome’s reason', await until(async () => {
   const { tabs, last_ended_lend: last } = await api('/status', null)
   return !tabs.length && last?.tab === tabId && last.detach_reason === 'target_closed' && Object.keys(last).length === 4
@@ -350,7 +383,10 @@ check('a debugger detach replaces the earlier Stop with Chrome’s reason', awai
 
 // The same tab, with the other extension still open. A page can trigger another menu just
 // by opening a row and focusing a field, without any Bridge typing.
+check('a detach preserves the site’s own field opt-out', !await suppressed() && await evaluate(page, `notes.hasAttribute('data-1p-ignore')`))
+await evaluate(page, `username.onfocus = null`)
 await message({ action: 'lend', tabId })
+check('Standard leaves page suggestions alone', !await suppressed())
 if ((await lent())?.mode !== 'standard' || !await frame()) throw new Error('Could not lend with the menu open')
 check('Standard can wait for a field before the first snapshot', !!(await call(A, 'wait_for', {role: 'textbox', name: 'Username', timeout_ms: 0})).result?.matched)
 check('Standard reads past an extension frame without reading inside it', (await call(A, 'snapshot')).result?.outline.includes('Username'))

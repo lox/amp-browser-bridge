@@ -3,7 +3,7 @@ import {session, withStateLock} from "./store.js";
 import {showCard} from "./page.js";
 import {thaw} from "./cdp.js";
 import {policyFor} from "./commands.js";
-import {badge, running, tabInfo, updateAmpTabs} from "./amp-tabs.js";
+import {badge, running, syncAutofill, tabInfo, updateAmpTabs} from "./amp-tabs.js";
 
 const LONG_POLL_MAX_MS = 25_000;
 const HANDOFF_HISTORY_TTL_MS = 10 * 60_000;
@@ -17,7 +17,10 @@ export async function injectCard(tabId) {
   if (!handoff) return;
   if (handoff.mode === "standard") {
     if ((await chrome.tabs.get(tabId)).frozen) return;
-  } else await thaw(handoff.tabId).catch(() => {});
+  } else {
+    await thaw(handoff.tabId).catch(() => {});
+    await syncAutofill(tabId);
+  }
   await chrome.scripting.executeScript({target: {tabId: handoff.tabId}, world: "ISOLATED", func: showCard, args: [handoff.message]}).catch(() => {});
 }
 
@@ -75,6 +78,7 @@ export function finishHandoff(id, outcome) {
     latest[`${active.owner} ${active.thread}`] = {id: active.id, message: active.message, started: active.started, ended, outcome};
     // Single atomic update so no concurrent poll can see the handoff gone before `handoffHistory` is written.
     await chrome.storage.session.set({handoffs, handoffHistory: history, latestHandoff: latest});
+    if (active.mode === "advanced") await syncAutofill(active.tabId);
     await chrome.alarms.clear(`handoff-timeout:${active.id}`).catch(() => {});
     await removeCard(active.tabId);
     await badge();

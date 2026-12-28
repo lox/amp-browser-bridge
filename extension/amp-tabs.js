@@ -1,11 +1,12 @@
 // Amp tabs: the tabs the user lent and the tabs Amp opened, their records, the green Amp group,
 // lending, opening, closing and ending them, and the toolbar badge.
-import {serial, session, withStateLock} from "./store.js";
+import {serial, session, sleep, withStateLock} from "./store.js";
 import {WEB_STORE, isWebStore, requireLoadable, onLentSite} from "./scope.js";
 import {attach, cdp, thaw} from "./cdp.js";
 import {liveRequests} from "./machines.js";
 import {finishHandoff, getHandoffs} from "./handoff.js";
 import {forgetRefs} from "./identity.js";
+import {suppressAutofill} from "./page.js";
 import {CHALLENGE_WAIT_MS, withChallenge} from "./bot-check.js";
 
 /** Tabs Amp opened close after this long without a command. */
@@ -21,6 +22,28 @@ export const running = new Map();
  * AGENT_TAB_IDLE_MS untouched.
  */
 export const getAmpTabs = async () => (await session.get("ampTabs")) ?? {};
+
+// Pin the hint to the checked main document. Read the current grant and handoff together
+// just before dispatch, so a late navigation event can't undo Stop or a handoff.
+export async function syncAutofill(tabId) {
+  try {
+    const frame = await chrome.webNavigation.getFrame({tabId, frameId: 0});
+    if (!frame?.documentId) return;
+    requireLoadable(new URL(frame.url));
+    const {ampTabs, handoffs} = await chrome.storage.session.get(["ampTabs", "handoffs"]);
+    const rec = ampTabs?.[tabId];
+    const suppress = rec?.mode === "advanced" && rec.access !== "read" && !handoffs?.[tabId] && onLentSite({...rec, anyOrigin: rec.access === "any"}, frame.url);
+    // After revocation only notify an existing script. Never inject into an off-site page.
+    const update = suppress
+      ? chrome.scripting.executeScript({target: {tabId, documentIds: [frame.documentId]}, injectImmediately: true, func: suppressAutofill})
+      : chrome.tabs.sendMessage(tabId, "restoreAutofill", {documentId: frame.documentId});
+    // A frozen renderer processes the queued update on thaw. Don't hold up Stop or handoff.
+    await Promise.race([update, sleep(300)]);
+  } catch {
+    // Best effort: Chrome may already have replaced the page or closed the tab.
+  }
+}
+
 const withAmpTabsLock = serial();
 /** Read-modify-write of the Amp tabs, one at a time, so concurrent changes don't lose each other. */
 export function updateAmpTabs(change) {
@@ -273,6 +296,7 @@ export async function lend(tabId, {adopt = null, keep = false, parent = null, mo
   // A move out of the group while lending was ignored as the extension's own; check for one now.
   const rec = (await getAmpTabs())[tabId];
   if (rec?.groupId != null && (await chrome.tabs.get(tabId).catch(() => null))?.groupId !== rec.groupId) return endTab(tabId, {ungroup: false, reason: "The user took the tab back."});
+  if (!standard) await syncAutofill(tabId);
   await badge();
 }
 
@@ -287,11 +311,11 @@ function tabTree(tabs, tabId) {
 const ACCESS = new Set(["read", "site", "any"]);
 export async function setAccess(tabId, access) {
   if (!ACCESS.has(access)) throw new Error(`Unknown access: ${access}`);
-  const limited = await updateAmpTabs((tabs) => {
+  const affected = await updateAmpTabs((tabs) => {
     const parent = tabs[tabId];
     if (!parent) return [];
     parent.access = access;
-    if (access === "any") return [];
+    if (access === "any") return [parent];
     // Restrictions flow down, but a broader grant never upgrades an existing child.
     const children = tabTree(tabs, tabId).slice(1);
     for (const child of children) {
@@ -299,9 +323,12 @@ export async function setAccess(tabId, access) {
       child.site = parent.site;
       child.domain = parent.domain;
     }
-    return children;
+    return [parent, ...children];
   });
-  for (const child of limited) if (!await tabInfo(child)) await endTab(child.tabId);
+  for (const rec of affected) {
+    if (rec.tabId !== tabId && !await tabInfo(rec)) await endTab(rec.tabId);
+    else if (rec.mode === "advanced") await syncAutofill(rec.tabId);
+  }
 }
 
 /** Groups recorded in chrome.storage.local, {[tabId]: {tabId, groupId, previousGroup}}, so startup can undo them after a reload. */
@@ -358,7 +385,10 @@ export async function endTab(tabId, {ungroup = true, reason = "The tab is no lon
     await chrome.action.setBadgeText({tabId, text: null}).catch(() => {});
     if (ungroup || rec !== ended[0]) await ungroupTab(rec);
     await updateAmpGroups((groups) => void delete groups[tabId]);
-    if (rec.mode !== "standard") await chrome.debugger.detach({tabId}).catch(() => {});
+    if (rec.mode !== "standard") {
+      await chrome.debugger.detach({tabId}).catch(() => {});
+      await syncAutofill(tabId);
+    }
   }
   await badge();
 }
@@ -397,7 +427,10 @@ export async function openTab(thread, raw, effects) {
     await updateAmpGroups((groups) => void (groups[tab.id] = {tabId: tab.id, groupId, previousGroup: null}));
     // The user may have turned the setting off while the tab opened.
     if (await openingMode() !== mode) throw new Error("The user changed the background tab setting while the tab opened.");
-    if (mode === "advanced") await attach(tab.id);
+    if (mode === "advanced") {
+      await attach(tab.id);
+      await syncAutofill(tab.id);
+    }
     // Wait for the first load, so a snapshot right after sees the page. A tab whose URL started a
     // download, or answered without a page (204), says "complete" without ever committing a URL;
     // Chrome closes the download's tab a moment later, so keep waiting for that.

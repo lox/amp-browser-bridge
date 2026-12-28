@@ -73,6 +73,77 @@ export function syntheticStillVisible() {
   return r.width > 0 && r.height > 0;
 }
 
+// In the extension's isolated world. Keep the actual attribute node so we never remove a
+// replacement supplied by the site, even if it too has an empty value.
+export function suppressAutofill() {
+  const hint = "data-1p-ignore";
+  if (globalThis.ampAutofill) return;
+  const runtime = globalThis.chrome.runtime;
+  const owned = new Map();
+  const mark = (field) => {
+    if (field.hasAttribute(hint) || !document.contains(field)) return;
+    const attr = document.createAttribute(hint);
+    field.setAttributeNode(attr);
+    owned.set(field, attr);
+  };
+  const unmark = (field) => {
+    const attr = owned.get(field);
+    if (attr?.ownerElement === field && attr.value === "") field.removeAttributeNode(attr);
+    owned.delete(field);
+  };
+  const fields = "input, textarea";
+  const apply = () => document.querySelectorAll(fields).forEach(mark);
+  const clear = () => owned.forEach((_, field) => unmark(field));
+  // Mark new forms in this microtask. Even a short timer can lose to Universal Sign-In.
+  const observer = new MutationObserver((records) => {
+    for (const {addedNodes, removedNodes} of records) {
+      for (const node of removedNodes) {
+        if (node.nodeType !== 1 || document.contains(node)) continue;
+        unmark(node);
+        node.querySelectorAll(fields).forEach(unmark);
+      }
+      for (const node of addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(fields)) mark(node);
+        node.querySelectorAll(fields).forEach(mark);
+      }
+    }
+  });
+  let resume;
+  const beforeCache = () => {
+    clear();
+    clearTimeout(resume);
+    // Turbo schedules its clone on the next tick. Resume one tick later even without a render.
+    resume = setTimeout(() => { resume = setTimeout(apply, 0); }, 0);
+  };
+  const onMessage = (message, sender, reply) => {
+    if (message !== "restoreAutofill") return;
+    restore();
+    reply(true);
+  };
+  const restore = () => {
+    observer.disconnect();
+    clearInterval(timer);
+    window.removeEventListener("pagehide", restore);
+    clearTimeout(resume);
+    document.removeEventListener("turbo:before-cache", beforeCache);
+    document.removeEventListener("turbo:render", apply);
+    delete globalThis.ampAutofill;
+    clear();
+    if (runtime.id) runtime.onMessage.removeListener(onMessage);
+  };
+  // Reloading the extension invalidates the isolated world without sending Stop.
+  const timer = setInterval(() => { if (!runtime.id) restore(); }, 1000);
+  globalThis.ampAutofill = true;
+  runtime.onMessage.addListener(onMessage);
+  window.addEventListener("pagehide", restore);
+  // Turbo clones the current body for Back, and can render without replacing the body.
+  document.addEventListener("turbo:before-cache", beforeCache);
+  document.addEventListener("turbo:render", apply);
+  observer.observe(document, {childList: true, subtree: true});
+  apply();
+}
+
 export function focusField(select) {
   // Chrome detaches the debugger if 1Password opens its inline frame. Removing the hint
   // while the field still has focus can open it too, so wait for the field's own blur.
