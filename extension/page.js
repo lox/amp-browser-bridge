@@ -79,21 +79,43 @@ export function suppressAutofill() {
   const hint = "data-1p-ignore";
   if (globalThis.ampAutofill) return;
   const runtime = globalThis.chrome.runtime;
-  let attr;
-  const removeHint = () => {
-    if (attr?.value === "") attr.ownerElement?.removeAttributeNode(attr);
-    attr = null;
+  const owned = new Map();
+  const mark = (field) => {
+    if (field.hasAttribute(hint) || !document.contains(field)) return;
+    const attr = document.createAttribute(hint);
+    field.setAttributeNode(attr);
+    owned.set(field, attr);
   };
-  const apply = () => {
-    if (document.documentElement) observer.observe(document.documentElement, {childList: true});
-    const body = document.body;
-    if (attr?.ownerElement === body) return;
-    removeHint();
-    if (!body || body.hasAttribute(hint)) return;
-    attr = document.createAttribute(hint);
-    body.setAttributeNode(attr);
+  const unmark = (field) => {
+    const attr = owned.get(field);
+    if (attr?.ownerElement === field && attr.value === "") field.removeAttributeNode(attr);
+    owned.delete(field);
   };
-  const observer = new MutationObserver(apply);
+  const fields = "input, textarea";
+  const apply = () => document.querySelectorAll(fields).forEach(mark);
+  const clear = () => owned.forEach((_, field) => unmark(field));
+  // Mark new forms in this microtask. Even a short timer can lose to Universal Sign-In.
+  const observer = new MutationObserver((records) => {
+    for (const {addedNodes, removedNodes} of records) {
+      for (const node of removedNodes) {
+        if (node.nodeType !== 1 || document.contains(node)) continue;
+        unmark(node);
+        node.querySelectorAll(fields).forEach(unmark);
+      }
+      for (const node of addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(fields)) mark(node);
+        node.querySelectorAll(fields).forEach(mark);
+      }
+    }
+  });
+  let resume;
+  const beforeCache = () => {
+    clear();
+    clearTimeout(resume);
+    // Turbo schedules its clone on the next tick. Resume one tick later even without a render.
+    resume = setTimeout(() => { resume = setTimeout(apply, 0); }, 0);
+  };
   const onMessage = (message, sender, reply) => {
     if (message !== "restoreAutofill") return;
     restore();
@@ -103,10 +125,11 @@ export function suppressAutofill() {
     observer.disconnect();
     clearInterval(timer);
     window.removeEventListener("pagehide", restore);
-    document.removeEventListener("turbo:before-cache", removeHint);
+    clearTimeout(resume);
+    document.removeEventListener("turbo:before-cache", beforeCache);
     document.removeEventListener("turbo:render", apply);
     delete globalThis.ampAutofill;
-    removeHint();
+    clear();
     if (runtime.id) runtime.onMessage.removeListener(onMessage);
   };
   // Reloading the extension invalidates the isolated world without sending Stop.
@@ -115,9 +138,9 @@ export function suppressAutofill() {
   runtime.onMessage.addListener(onMessage);
   window.addEventListener("pagehide", restore);
   // Turbo clones the current body for Back, and can render without replacing the body.
-  document.addEventListener("turbo:before-cache", removeHint);
+  document.addEventListener("turbo:before-cache", beforeCache);
   document.addEventListener("turbo:render", apply);
-  observer.observe(document, {childList: true});
+  observer.observe(document, {childList: true, subtree: true});
   apply();
 }
 
